@@ -1,10 +1,12 @@
+import type { RunnerCallbacks } from '../executor'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { SocketEvent } from '../type/socket'
 import db from '../../db'
 import { APP_DIR_PATH } from '../type'
 import { socketCommon } from '../../server/socketCommon'
 import { logger } from '../../utils/logger'
+import { getNeatContent } from '../file'
 
 export const DepStatus = {
   NOT_INSTALLED: 0,
@@ -12,6 +14,8 @@ export const DepStatus = {
   INSTALLED: 2,
   FAILED: 3,
   UNINSTALLING: 4,
+  INSTALL_QUEUED: 5,
+  UNINSTALL_QUEUED: 6,
 } as const
 
 const socketEventName = SocketEvent.DEP_OPERATE
@@ -105,11 +109,34 @@ export function assertNotProtected(ecosystem: string, name: string, action: '添
     throw new Error(`${baseName} 为平台保留依赖，禁止${action}！`)
 }
 
+interface DepTask {
+  id: number
+  name: string
+  ecosystem: string
+}
+
+export interface LiveOptions {
+  runId: string
+  callbacks: RunnerCallbacks
+}
+
+interface LiveBatch {
+  runId: string
+  callbacks: RunnerCallbacks
+  total: number
+  remaining: number
+  failed: number
+}
+
 type QueueTask = () => Promise<void>
 
 class SerialQueue {
   private queue: QueueTask[] = []
   private running = false
+
+  get pending() {
+    return this.queue.length + (this.running ? 1 : 0)
+  }
 
   add(task: QueueTask) {
     this.queue.push(task)
@@ -126,7 +153,7 @@ class SerialQueue {
         await task()
       }
       catch (e: any) {
-        logger.error('[依赖管理] 队列任务异常', e?.message ?? e)
+        logger.error('[依赖管理] 队列任务异常', e)
       }
     }
     this.running = false
@@ -135,6 +162,10 @@ class SerialQueue {
 
 const _queue = new SerialQueue()
 let _syncLock: 'idle' | 'running' = 'idle'
+
+export function getDepQueuePending() {
+  return _queue.pending
+}
 
 function spawnDepScript(args: string[]): Promise<{ stdout: string, stderr: string, code: number }> {
   return new Promise((resolve) => {
@@ -151,6 +182,55 @@ function spawnDepScript(args: string[]): Promise<{ stdout: string, stderr: strin
   })
 }
 
+function spawnDepScriptStream(args: string[], live: LiveOptions): Promise<{ code: number, output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn('bash', [DEP_SCRIPT, ...args], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let done = false
+    let output = ''
+
+    const onData = (stream: 'stdout' | 'stderr', data: string) => {
+      if (done)
+        return
+      const log = getNeatContent(data)
+      if (!log)
+        return
+      if (output.length < 8000)
+        output = (output + log).slice(0, 8000)
+      if (stream === 'stdout')
+        live.callbacks.onStdout(live.runId, log)
+      else
+        live.callbacks.onStderr(live.runId, log)
+    }
+
+    child.stdout?.setEncoding('utf8')
+    child.stderr?.setEncoding('utf8')
+    child.stdout?.on('data', data => onData('stdout', data))
+    child.stderr?.on('data', data => onData('stderr', data))
+    child.once('error', (error) => {
+      if (done)
+        return
+      done = true
+      const log = `${error.message}\n`
+      output = (output + log).slice(0, 8000)
+      live.callbacks.onStderr(live.runId, log)
+      resolve({ code: 1, output })
+    })
+    child.once('close', (code) => {
+      if (done)
+        return
+      done = true
+      resolve({
+        code: typeof code === 'number'
+          ? code
+          : 1,
+        output,
+      })
+    })
+  })
+}
+
 /**
  * 初始化依赖管理系统，同步依赖安装状态
 */
@@ -159,7 +239,7 @@ export async function initDepManagerSystem(): Promise<void> {
     await syncDepsCore()
   }
   catch (e: any) {
-    logger.error('[依赖管理] 同步安装状态异常', e?.message ?? e)
+    logger.error('[依赖管理] 同步安装状态异常', e)
   }
 }
 
@@ -181,8 +261,12 @@ async function syncDepsCore(): Promise<{ updated: number }> {
       })
       for (const dep of deps) {
         // 跳过正在操作中的记录，避免覆盖进行中的状态
-        if (dep.status === DepStatus.INSTALLING || dep.status === DepStatus.UNINSTALLING)
+        if (dep.status === DepStatus.INSTALLING
+          || dep.status === DepStatus.UNINSTALLING
+          || dep.status === DepStatus.INSTALL_QUEUED
+          || dep.status === DepStatus.UNINSTALL_QUEUED) {
           continue
+        }
         const base = getBaseName(eco, dep.name)
         const ver = installedMap.get(base.toLowerCase()) ?? ''
         const newStatus = ver ? DepStatus.INSTALLED : DepStatus.NOT_INSTALLED
@@ -251,13 +335,56 @@ async function _fetchInstalledMap(ecosystem: string): Promise<Map<string, string
   return map
 }
 
-export function enqueueInstall(deps: Array<{ id: number, name: string, ecosystem: string }>) {
-  for (const dep of deps) {
-    _queue.add(() => _runInstallOne(dep))
+function createLiveBatch(deps: DepTask[], live: LiveOptions): LiveBatch {
+  return {
+    runId: live.runId,
+    callbacks: live.callbacks,
+    total: deps.length,
+    remaining: deps.length,
+    failed: 0,
   }
 }
 
-async function _runInstallOne(dep: { id: number, name: string, ecosystem: string }) {
+function finishLiveTask(batch: LiveBatch, action: 'install' | 'uninstall', index: number, code: number) {
+  if (code !== 0)
+    batch.failed++
+  if (batch.total > 1) {
+    batch.callbacks[code === 0
+      ? 'onStdout'
+      : 'onStderr'](
+      batch.runId,
+      code === 0
+        ? `[${index}/${batch.total}] 成功\n`
+        : `[${index}/${batch.total}] 失败（退出码 ${code}）\n`,
+    )
+  }
+  batch.remaining--
+  if (batch.remaining > 0)
+    return
+  if (batch.failed > 0) {
+    const message = batch.total > 1
+      ? `完成：成功 ${batch.total - batch.failed} 个，失败 ${batch.failed} 个`
+      : `${action === 'install'
+        ? '安装'
+        : '卸载'}失败（退出码 ${code}）`
+    batch.callbacks.onError(batch.runId, new Error(message))
+    return
+  }
+  if (batch.total > 1)
+    batch.callbacks.onStdout(batch.runId, `完成：成功 ${batch.total} 个\n`)
+  batch.callbacks.onExit(batch.runId)
+}
+
+export function enqueueInstall(deps: DepTask[], live?: LiveOptions) {
+  const batch = live
+    ? createLiveBatch(deps, live)
+    : undefined
+  for (const [index, dep] of deps.entries())
+    _queue.add(() => _runInstallOne(dep, live, batch, index + 1))
+}
+
+async function _runInstallOne(dep: DepTask, live?: LiveOptions, batch?: LiveBatch, index = 1) {
+  let code = 1
   try {
     await db.dependencyManage.$updateById({
       id: dep.id,
@@ -265,8 +392,20 @@ async function _runInstallOne(dep: { id: number, name: string, ecosystem: string
     })
     socketCommon.emit(socketEventName, { id: dep.id, status: DepStatus.INSTALLING })
 
-    const { stdout, stderr, code } = await spawnDepScript(['install', dep.ecosystem, dep.name])
-    const output = [stdout, stderr].filter(Boolean).join('\n').trim()
+    if (live && batch && batch.total > 1)
+      live.callbacks.onStdout(live.runId, `[${index}/${batch.total}] 开始安装 ${dep.ecosystem}/${dep.name}\n`)
+
+    let output: string
+    if (live) {
+      const result = await spawnDepScriptStream(['install', dep.ecosystem, dep.name], live)
+      code = result.code
+      output = result.output
+    }
+    else {
+      const result = await spawnDepScript(['install', dep.ecosystem, dep.name])
+      code = result.code
+      output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
+    }
 
     if (code === 0) {
       let ver = ''
@@ -274,7 +413,7 @@ async function _runInstallOne(dep: { id: number, name: string, ecosystem: string
         ver = await _queryVersion(dep.ecosystem, dep.name)
       }
       catch (e: any) {
-        logger.error(`[依赖管理] 查询 ${dep.ecosystem}/${dep.name} 版本失败`, e?.message ?? e)
+        logger.error(`[依赖管理] 查询 ${dep.ecosystem}/${dep.name} 版本失败`, e)
       }
       await db.dependencyManage.$updateById({
         id: dep.id,
@@ -298,7 +437,10 @@ async function _runInstallOne(dep: { id: number, name: string, ecosystem: string
     }
   }
   catch (e: any) {
-    logger.error(`[依赖管理] 安装 ${dep.ecosystem}/${dep.name} 失败`, e?.message ?? e)
+    code = 1
+    logger.error(`[依赖管理] 安装 ${dep.ecosystem}/${dep.name} 失败`, e)
+    if (live)
+      live.callbacks.onStderr(live.runId, `${String(e?.message ?? e)}\n`)
     try {
       await db.dependencyManage.$updateById({
         id: dep.id,
@@ -311,15 +453,22 @@ async function _runInstallOne(dep: { id: number, name: string, ecosystem: string
     }
     catch {}
   }
-}
-
-export function enqueueUninstall(deps: Array<{ id: number, name: string, ecosystem: string }>) {
-  for (const dep of deps) {
-    _queue.add(() => _runUninstallOne(dep))
+  finally {
+    if (live && batch)
+      finishLiveTask(batch, 'install', index, code)
   }
 }
 
-async function _runUninstallOne(dep: { id: number, name: string, ecosystem: string }) {
+export function enqueueUninstall(deps: DepTask[], live?: LiveOptions) {
+  const batch = live
+    ? createLiveBatch(deps, live)
+    : undefined
+  for (const [index, dep] of deps.entries())
+    _queue.add(() => _runUninstallOne(dep, live, batch, index + 1))
+}
+
+async function _runUninstallOne(dep: DepTask, live?: LiveOptions, batch?: LiveBatch, index = 1) {
+  let code = 1
   try {
     await db.dependencyManage.$updateById({
       id: dep.id,
@@ -327,9 +476,21 @@ async function _runUninstallOne(dep: { id: number, name: string, ecosystem: stri
     })
     socketCommon.emit(socketEventName, { id: dep.id, status: DepStatus.UNINSTALLING })
 
+    if (live && batch && batch.total > 1)
+      live.callbacks.onStdout(live.runId, `[${index}/${batch.total}] 开始卸载 ${dep.ecosystem}/${dep.name}\n`)
+
     const base = getBaseName(dep.ecosystem, dep.name)
-    const { stdout, stderr, code } = await spawnDepScript(['uninstall', dep.ecosystem, base])
-    const output = [stdout, stderr].filter(Boolean).join('\n').trim()
+    let output: string
+    if (live) {
+      const result = await spawnDepScriptStream(['uninstall', dep.ecosystem, base], live)
+      code = result.code
+      output = result.output
+    }
+    else {
+      const result = await spawnDepScript(['uninstall', dep.ecosystem, base])
+      code = result.code
+      output = [result.stdout, result.stderr].filter(Boolean).join('\n').trim()
+    }
 
     if (code === 0) {
       await db.dependencyManage.$updateById({
@@ -354,7 +515,10 @@ async function _runUninstallOne(dep: { id: number, name: string, ecosystem: stri
     }
   }
   catch (e: any) {
-    logger.error(`[依赖管理] 卸载 ${dep.ecosystem}/${dep.name} 失败`, e?.message ?? e)
+    code = 1
+    logger.error(`[依赖管理] 卸载 ${dep.ecosystem}/${dep.name} 失败`, e)
+    if (live)
+      live.callbacks.onStderr(live.runId, `${String(e?.message ?? e)}\n`)
     try {
       await db.dependencyManage.$updateById({
         id: dep.id,
@@ -366,6 +530,10 @@ async function _runUninstallOne(dep: { id: number, name: string, ecosystem: stri
       socketCommon.emit(socketEventName, { id: dep.id, status: DepStatus.FAILED })
     }
     catch { /* ignore db error in recovery */ }
+  }
+  finally {
+    if (live && batch)
+      finishLiveTask(batch, 'uninstall', index, code)
   }
 }
 

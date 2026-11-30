@@ -1,21 +1,146 @@
-import type { Express } from 'express'
+import type { Express, Request, Response } from 'express'
+import type { Session } from 'better-sse'
+import type { RunnerCallbacks } from '../../core/executor'
+import type { LiveOptions } from '../../core/dep'
 import type { dependencyManageWhereInput } from '../../db'
 import express from 'express'
+import { createSession } from 'better-sse'
 import { API_STATUS_CODE } from '../../utils/httpUtil'
+import { randomString, validatePageFixedParams, validateRequestParams } from '../../utils'
+import { logger } from '../../utils/logger'
 import db from '../../db'
-import { validatePageFixedParams, validateRequestParams } from '../../utils'
 import {
   assertNotProtected,
   DepStatus,
   ECOSYSTEMS,
   enqueueInstall,
   enqueueUninstall,
+  getDepQueuePending,
   syncDeps,
 } from '../../core/dep'
+import { makeSocketRunCallbacks } from '../../core/executor'
+import { SocketEvent } from '../../core/type/socket'
+import { socketCommon } from '../../server/socketCommon'
 import { handleOpenApiError } from '../openapi/openApiCore'
 
 const api: Express = express()
 const apiOpen: Express = express()
+
+type DepOperateAction = 'install' | 'uninstall'
+
+interface OperableDep {
+  id: number
+  name: string
+  ecosystem: string
+  status: number
+  installed_ver: string
+}
+
+async function createDepSseSession(request: Request, response: Response) {
+  return createSession(request, response, {
+    headers: { 'X-Accel-Buffering': 'no' },
+    retry: null,
+  })
+}
+
+function safePush(session: Session, data: unknown) {
+  if (session.isConnected)
+    session.push(data)
+}
+
+async function prepareLiveDeps(ids: number[], action: DepOperateAction) {
+  const items = await db.dependencyManage.$list({
+    where: {
+      id: { in: ids },
+    },
+  })
+  if (items.length === 0)
+    throw new Error('未找到指定依赖')
+  const operable = items.filter((item) => {
+    return action === 'install'
+      ? item.status === DepStatus.NOT_INSTALLED || item.status === DepStatus.FAILED
+      : (item.status === DepStatus.INSTALLED || item.status === DepStatus.FAILED) && !!item.installed_ver
+  })
+  if (operable.length === 0) {
+    throw new Error(action === 'install'
+      ? '所选依赖均无需安装'
+      : '所选依赖均无需卸载')
+  }
+  for (const item of operable)
+    assertNotProtected(item.ecosystem, item.name)
+  return operable
+}
+
+async function enqueueDeps(deps: OperableDep[], action: DepOperateAction, live?: LiveOptions) {
+  const pending = getDepQueuePending()
+  const runningStatus = action === 'install'
+    ? DepStatus.INSTALLING
+    : DepStatus.UNINSTALLING
+  const queuedStatus = action === 'install'
+    ? DepStatus.INSTALL_QUEUED
+    : DepStatus.UNINSTALL_QUEUED
+  const running: OperableDep[] = []
+  const queued: OperableDep[] = []
+  for (const [index, dep] of deps.entries()) {
+    if (pending + index === 0)
+      running.push(dep)
+    else
+      queued.push(dep)
+  }
+
+  const groups = [
+    [runningStatus, running],
+    [queuedStatus, queued],
+  ] as const
+  for (const [status, items] of groups) {
+    if (items.length === 0)
+      continue
+    await db.dependencyManage.updateMany({
+      where: {
+        id: {
+          in: items.map(item => item.id),
+        },
+      },
+      data: { status },
+    })
+  }
+  for (const [status, items] of groups) {
+    for (const item of items)
+      socketCommon.emit(SocketEvent.DEP_OPERATE, { id: item.id, status })
+  }
+
+  if (live && pending > 0)
+    live.callbacks.onStdout(live.runId, `[队列] 前面还有 ${pending} 个任务，等待中\n`)
+  const tasks = deps.map(item => ({ id: item.id, name: item.name, ecosystem: item.ecosystem }))
+  if (action === 'install')
+    enqueueInstall(tasks, live)
+  else
+    enqueueUninstall(tasks, live)
+}
+
+function makeDelayedRunCallbacks(callbacks: RunnerCallbacks): RunnerCallbacks {
+  let ready = false
+  const pending: Array<() => void> = []
+  const schedule = (callback: () => void) => {
+    if (ready)
+      callback()
+    else
+      pending.push(callback)
+  }
+  // RunCmd 收到响应后需要约 500ms 建立监听，先缓冲实时日志避免漏掉启动输出。
+  setTimeout(() => {
+    ready = true
+    for (const callback of pending)
+      callback()
+    pending.length = 0
+  }, 500)
+  return {
+    onStdout: (runId, data) => schedule(() => callbacks.onStdout(runId, data)),
+    onStderr: (runId, data) => schedule(() => callbacks.onStderr(runId, data)),
+    onError: (runId, error) => schedule(() => callbacks.onError(runId, error)),
+    onExit: runId => schedule(() => callbacks.onExit(runId)),
+  }
+}
 
 /**
  * 获取依赖列表（分页）
@@ -101,7 +226,7 @@ apiOpen.get('/v1/page', async (request, response) => {
         ecosystem: [false, ECOSYSTEMS],
         status: [
           false,
-          ['0', '1', '2', '3', '4'],
+          ['0', '1', '2', '3', '4', '5', '6'],
         ],
       } as const,
     }, true)
@@ -283,7 +408,10 @@ api.delete('/', async (request, response) => {
     if (items.length === 0)
       throw new Error('未找到指定依赖')
     for (const item of items) {
-      if (item.status === DepStatus.INSTALLING || item.status === DepStatus.UNINSTALLING) {
+      if (item.status === DepStatus.INSTALLING
+        || item.status === DepStatus.UNINSTALLING
+        || item.status === DepStatus.INSTALL_QUEUED
+        || item.status === DepStatus.UNINSTALL_QUEUED) {
         throw new Error(`依赖 ${item.name} 正在操作中，请稍后再试`)
       }
     }
@@ -317,8 +445,12 @@ apiOpen.post('/v1/delete', async (request, response) => {
     if (items.length === 0)
       throw new Error('未找到指定依赖')
     for (const item of items) {
-      if (item.status === DepStatus.INSTALLING || item.status === DepStatus.UNINSTALLING)
+      if (item.status === DepStatus.INSTALLING
+        || item.status === DepStatus.UNINSTALLING
+        || item.status === DepStatus.INSTALL_QUEUED
+        || item.status === DepStatus.UNINSTALL_QUEUED) {
         throw new Error(`依赖 ${item.name} 正在操作中，请稍后再试`)
+      }
     }
     await db.dependencyManage.$deleteById(ids)
     response.send(API_STATUS_CODE.ok())
@@ -369,7 +501,7 @@ api.post('/operate', async (request, response) => {
         throw new Error('所选依赖均无需安装')
       for (const v of toInstall)
         assertNotProtected(v.ecosystem, v.name)
-      enqueueInstall(toInstall.map(v => ({ id: v.id, name: v.name, ecosystem: v.ecosystem })))
+      await enqueueDeps(toInstall, 'install')
       response.send(API_STATUS_CODE.okData({ total: toInstall.length }))
       return
     }
@@ -380,7 +512,7 @@ api.post('/operate', async (request, response) => {
         throw new Error('所选依赖均无需卸载')
       for (const v of toUninstall)
         assertNotProtected(v.ecosystem, v.name)
-      enqueueUninstall(toUninstall.map(v => ({ id: v.id, name: v.name, ecosystem: v.ecosystem })))
+      await enqueueDeps(toUninstall, 'uninstall')
       response.send(API_STATUS_CODE.okData({ total: toUninstall.length }))
     }
   }
@@ -426,7 +558,7 @@ apiOpen.post('/v1/operate', async (request, response) => {
           throw new Error(`依赖 ${v.name} 当前状态不允许安装`)
         assertNotProtected(v.ecosystem, v.name)
       }
-      enqueueInstall(items.map(v => ({ id: v.id, name: v.name, ecosystem: v.ecosystem })))
+      await enqueueDeps(items, 'install')
       response.send(API_STATUS_CODE.okData({ total: items.length }))
       return
     }
@@ -438,12 +570,113 @@ apiOpen.post('/v1/operate', async (request, response) => {
           throw new Error(`依赖 ${v.name} 当前状态不允许卸载`)
         assertNotProtected(v.ecosystem, v.name)
       }
-      enqueueUninstall(items.map(v => ({ id: v.id, name: v.name, ecosystem: v.ecosystem })))
+      await enqueueDeps(items, 'uninstall')
       response.send(API_STATUS_CODE.okData({ total: items.length }))
     }
   }
   catch (e: any) {
     handleOpenApiError(e, response, '[OpenAPI · Dependency] 依赖操作')
+  }
+})
+
+api.post('/operate/live', async (request, response) => {
+  try {
+    const params = validateRequestParams(request, {
+      body: {
+        action: [
+          true,
+          ['install', 'uninstall'],
+        ],
+        ids: [true, 'number[]'],
+      } as const,
+    })
+    const { action, ids } = params.body
+    if (ids.length === 0)
+      throw new Error('ids 不能为空')
+    const deps = await prepareLiveDeps(ids, action)
+    const runId = randomString(16)
+    await enqueueDeps(deps, action, {
+      runId,
+      callbacks: makeDelayedRunCallbacks(makeSocketRunCallbacks()),
+    })
+    response.send(API_STATUS_CODE.okData(runId))
+  }
+  catch (e: any) {
+    response.send(API_STATUS_CODE.fail(e.message || e))
+  }
+})
+
+apiOpen.post('/v1/operate/live', async (request, response) => {
+  try {
+    const params = validateRequestParams(request, {
+      body: {
+        action: [
+          true,
+          ['install', 'uninstall'],
+        ],
+        ids: [true, 'number[]'],
+      } as const,
+    }, true)
+    const { action, ids } = params.body
+    if (ids.length === 0)
+      throw new Error('ids 不能为空')
+    const deps = await prepareLiveDeps(ids, action)
+    const runId = randomString(16)
+    await enqueueDeps(deps, action, {
+      runId,
+      callbacks: makeDelayedRunCallbacks(makeSocketRunCallbacks()),
+    })
+    response.send(API_STATUS_CODE.okData(runId))
+  }
+  catch (e: any) {
+    handleOpenApiError(e, response, '[OpenAPI · Dependency] 依赖操作（实时日志）')
+  }
+})
+
+apiOpen.post('/v1/operate/live/stream', async (request, response) => {
+  let session: Session | undefined
+  try {
+    const params = validateRequestParams(request, {
+      body: {
+        action: [
+          true,
+          ['install', 'uninstall'],
+        ],
+        ids: [true, 'number[]'],
+      } as const,
+    }, true)
+    const { action, ids } = params.body
+    if (ids.length === 0)
+      throw new Error('ids 不能为空')
+    const deps = await prepareLiveDeps(ids, action)
+    const sseSession = await createDepSseSession(request, response)
+    session = sseSession
+    let ended = false
+    const finish = (data: unknown) => {
+      if (ended)
+        return
+      ended = true
+      safePush(sseSession, data)
+      response.end()
+    }
+    const callbacks: RunnerCallbacks = {
+      onStdout: (_runId, log) => safePush(sseSession, { type: 'log', stream: 'stdout', log }),
+      onStderr: (_runId, log) => safePush(sseSession, { type: 'log', stream: 'stderr', log }),
+      onError: (_runId, error) => finish({ type: 'error', log: error.message }),
+      onExit: () => finish({ type: 'exit' }),
+    }
+    const runId = randomString(16)
+    await enqueueDeps(deps, action, { runId, callbacks })
+  }
+  catch (e: any) {
+    if (session) {
+      logger.error('[OpenAPI · Dependency] 依赖操作（流式）', e)
+      safePush(session, { type: 'error', log: e?.message || '执行失败' })
+      response.end()
+    }
+    else {
+      handleOpenApiError(e, response, '[OpenAPI · Dependency] 依赖操作（流式）')
+    }
   }
 })
 

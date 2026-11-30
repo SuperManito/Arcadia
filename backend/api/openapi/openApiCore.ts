@@ -210,7 +210,7 @@ const ROUTE_PERM_RULES: RoutePermRule[] = [
   // Dependency
   { pattern: /^\/dependency\/v1\/(page|query|error)$/, permission: 'dependency:query' },
   { pattern: /^\/dependency\/v1\/(create|delete)$/, permission: 'dependency:manage' },
-  { pattern: /^\/dependency\/v1\/operate$/, permission: 'dependency:operate' },
+  { pattern: /^\/dependency\/v1\/(operate|operate\/live|operate\/live\/stream)$/, permission: 'dependency:operate' },
   // Extra
   { pattern: /^\/extra(\/|$)/, permission: 'extra:use' },
 ]
