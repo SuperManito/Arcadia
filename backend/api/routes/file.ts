@@ -1,5 +1,6 @@
 import type { Express, Request as ExpressRequest } from 'express'
 import type {
+  FileChannel,
   FileTreeParams,
   SearchFileTreeParams,
   SearchLogFileTreeParams,
@@ -14,6 +15,7 @@ import { logger } from '../../utils/logger'
 import {
   checkPathAccess,
   checkPathBoundary,
+  checkPathMutable,
   fileCreate,
   fileDelete,
   fileDownload,
@@ -69,8 +71,8 @@ apiOpen.get('/v1/list', (request, response) => {
     const path = params.query.path || APP_ROOT_DIR
     const { showCount } = params.query
     const includeCount = showCount === '1'
-    checkPathAccess(path, true)
-    response.send(API_STATUS_CODE.okData(getFileList(path, includeCount)))
+    checkPathAccess(path, 'openapi')
+    response.send(API_STATUS_CODE.okData(getFileList(path, includeCount, 'openapi')))
   }
   catch (e: any) {
     handleOpenApiError(e, response, '[OpenAPI · File] 获取文件列表')
@@ -190,7 +192,7 @@ apiOpen.get('/v1/content', (request, response) => {
       } as const,
     })
     const { path } = params.query
-    checkPathAccess(path, true)
+    checkPathAccess(path, 'openapi')
     response.send(API_STATUS_CODE.okData(getFile(path)))
   }
   catch (e: any) {
@@ -223,8 +225,8 @@ apiOpen.post('/v1/content', (request, response) => {
       } as const,
     })
     const { path, content } = params.body
-    checkPathAccess(path, true)
-    saveFile(path, content)
+    checkPathAccess(path, 'openapi')
+    saveFile(path, content, 'openapi')
     response.send(API_STATUS_CODE.ok())
   }
   catch (e: any) {
@@ -254,7 +256,7 @@ apiOpen.get('/v1/info', (request, response) => {
       } as const,
     })
     const { path } = params.query
-    checkPathAccess(path, true)
+    checkPathAccess(path, 'openapi')
     response.send(API_STATUS_CODE.okData(fileInfo(path)))
   }
   catch (e: any) {
@@ -287,8 +289,8 @@ apiOpen.post('/v1/rename', (request, response) => {
       } as const,
     })
     const { path, name } = params.body
-    checkPathAccess(path, true)
-    fileRename(path, name)
+    checkPathAccess(path, 'openapi')
+    fileRename(path, name, 'openapi')
     response.send(API_STATUS_CODE.ok())
     logger.info('[OpenAPI · File]', '文件或目录重命名', path, name)
   }
@@ -303,7 +305,7 @@ apiOpen.post('/v1/rename', (request, response) => {
 api.post('/move', (request, response) => {
   try {
     const { path: oldPath, newPath } = request.body
-    checkPathAccess(oldPath)
+    checkPathMutable(oldPath)
     checkPathBoundary(newPath)
     fileMove(oldPath, newPath)
     response.send(API_STATUS_CODE.ok())
@@ -317,9 +319,9 @@ api.post('/move', (request, response) => {
 apiOpen.post('/v1/move', (request, response) => {
   try {
     const { path: oldPath, newPath } = request.body
-    checkPathAccess(oldPath, true)
-    checkPathBoundary(newPath, true)
-    fileMove(oldPath, newPath)
+    checkPathMutable(oldPath, 'openapi')
+    checkPathBoundary(newPath, 'openapi')
+    fileMove(oldPath, newPath, 'openapi')
     response.send(API_STATUS_CODE.ok())
     logger.info('[OpenAPI · File]', '文件或目录移动', oldPath, newPath)
   }
@@ -356,8 +358,8 @@ apiOpen.post('/v1/create', (request, response) => {
       } as const,
     })
     const { path, name, type } = params.body
-    checkPathBoundary(path, true)
-    response.send(API_STATUS_CODE.okData(fileCreate(path, name, type)))
+    checkPathBoundary(path, 'openapi')
+    response.send(API_STATUS_CODE.okData(fileCreate(path, name, type, '', 'openapi')))
   }
   catch (e: any) {
     handleOpenApiError(e, response, '[OpenAPI · File] 创建文件或目录', '创建失败')
@@ -378,8 +380,10 @@ api.delete('/delete', (request, response) => {
       files = [path as string]
     }
     for (const filePath of files) {
+      checkPathMutable(filePath)
+    }
+    for (const filePath of files) {
       logger.info('删除文件', filePath)
-      checkPathAccess(filePath)
       fileDelete(filePath)
     }
     response.send(API_STATUS_CODE.ok())
@@ -406,9 +410,11 @@ apiOpen.post('/v1/delete', (request, response) => {
       files = [path]
     }
     for (const filePath of files) {
+      checkPathMutable(filePath, 'openapi')
+    }
+    for (const filePath of files) {
       logger.info('[OpenAPI · File]', '删除文件', filePath)
-      checkPathAccess(filePath, true)
-      fileDelete(filePath)
+      fileDelete(filePath, 'openapi')
     }
     response.send(API_STATUS_CODE.ok())
   }
@@ -440,8 +446,8 @@ apiOpen.get('/v1/download', (request, response) => {
       } as const,
     })
     const { path } = params.query
-    checkPathAccess(path, true)
-    fileDownload(path, response)
+    checkPathAccess(path, 'openapi')
+    fileDownload(path, response, 'openapi')
     logger.info('[OpenAPI · File]', '文件或目录下载', path)
   }
   catch (e: any) {
@@ -452,47 +458,58 @@ apiOpen.get('/v1/download', (request, response) => {
 /**
  * 文件上传（仅支持单文件，不支持目录）
  */
-const upload = multer({
-  storage: multer.diskStorage({
-    destination(req, _file, cb) {
-      const savePath = req.query.path as string
-      // 规范化路径并验证
-      let resolvedPath: string
-      try {
-        resolvedPath = nodePath.resolve(savePath)
-        checkPathBoundary(resolvedPath)
-      }
-      catch (err) {
-        return cb(err as Error, savePath)
-      }
+function createUpload(channel: FileChannel) {
+  return multer({
+    storage: multer.diskStorage({
+      destination(req, _file, cb) {
+        const savePath = req.query.path as string
+        // 规范化路径并验证
+        let resolvedPath: string
+        try {
+          resolvedPath = nodePath.resolve(savePath)
+          checkPathBoundary(resolvedPath, channel)
+        }
+        catch (err) {
+          return cb(err as Error, savePath)
+        }
 
-      let stat: fs.Stats | null = null
-      try {
-        stat = fs.statSync(resolvedPath)
-      }
-      catch (err: any) {
-        if (err.code === 'ENOENT') {
-          fs.mkdirSync(resolvedPath, { recursive: true })
+        let stat: fs.Stats | null = null
+        try {
+          stat = fs.statSync(resolvedPath)
         }
-        else {
-          return cb(err as Error, resolvedPath)
+        catch (err: any) {
+          if (err.code === 'ENOENT') {
+            fs.mkdirSync(resolvedPath, { recursive: true })
+          }
+          else {
+            return cb(err as Error, resolvedPath)
+          }
         }
-      }
-      if (stat && !stat.isDirectory()) {
-        return cb(new Error('目标路径不是一个目录'), resolvedPath)
-      }
-      cb(null, resolvedPath)
-    },
-    filename(_req, file, cb) {
-      // 解决中文名乱码的问题
-      file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8')
-      let originalName = file.originalname
-      // 检查文件名中的非法字符
-      originalName = originalName.replace(/[<>:"/\\|?*]+/g, '_')
-      cb(null, originalName)
-    },
-  }),
-})
+        if (stat && !stat.isDirectory()) {
+          return cb(new Error('目标路径不是一个目录'), resolvedPath)
+        }
+        cb(null, resolvedPath)
+      },
+      filename(req, file, cb) {
+        // 解决中文名乱码的问题
+        file.originalname = Buffer.from(file.originalname, 'latin1').toString('utf8')
+        let originalName = file.originalname
+        // 检查文件名中的非法字符
+        originalName = originalName.replace(/[<>:"/\\|?*]+/g, '_')
+        // 目录合法不代表落点合法（如覆盖目录内的受保护文件）
+        try {
+          checkPathBoundary(nodePath.join(nodePath.resolve(req.query.path as string), originalName), channel)
+        }
+        catch (err) {
+          return cb(err as Error, originalName)
+        }
+        cb(null, originalName)
+      },
+    }),
+  })
+}
+const upload = createUpload('panel')
+const openApiUpload = createUpload('openapi')
 api.post('/upload', upload.single('file'), (request: Request, response) => {
   response.send(
     API_STATUS_CODE.okData({
@@ -501,7 +518,7 @@ api.post('/upload', upload.single('file'), (request: Request, response) => {
     }),
   )
 })
-apiOpen.post('/v1/upload', upload.single('file'), (request: Request, response) => {
+apiOpen.post('/v1/upload', openApiUpload.single('file'), (request: Request, response) => {
   response.send(
     API_STATUS_CODE.okData({
       fileName: request.file?.originalname || '',
