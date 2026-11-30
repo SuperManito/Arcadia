@@ -14,7 +14,7 @@ import { listEntryNames, readEntries, toFileItem } from './walker'
  * showCount 为 true 时目录条目附带 count 字段，并在结果上返回当前目录的条目数。
  */
 export function getFileList(dirPath: string, showCount: boolean = false, channel: FileChannel = 'panel'): FileList {
-  const filter = createEntryFilter({ channel })
+  const filter = createEntryFilter({ channel, showDependencies: true })
   let entries: DirEntry[]
   let dirStats: fs.Stats
   try {

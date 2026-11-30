@@ -5,7 +5,7 @@ import nodePath from 'node:path'
 import { parseFileNameDate } from '../../utils'
 import { APP_FILE_TYPES } from '../type'
 import { getProtectedPaths } from './access'
-import { defaultHiddenPaths, excludeRegExp } from './constants'
+import { defaultHiddenPaths, dependencyRegExp, excludeRegExp } from './constants'
 
 export type FileViewProfile = 'common' | 'log'
 
@@ -14,6 +14,7 @@ type Sortable = Pick<FileListItem, 'type' | 'updated_at'>
 export interface EntryFilterOptions {
   channel?: FileChannel
   profile?: FileViewProfile
+  showDependencies?: boolean
   // 遍历范围之外的目录，属于业务范围划定而非过滤规则
   excludePaths?: string[]
 }
@@ -43,7 +44,7 @@ function compareLog(a: Sortable, b: Sortable) {
  * 受保护文件同样不展示，保护本身由 access 模块负责。
  * log 模式只保留文件夹与 .log 文件。
  */
-export function createEntryFilter({ channel = 'panel', profile = 'common', excludePaths = [] }: EntryFilterOptions = {}): EntryFilter {
+export function createEntryFilter({ channel = 'panel', profile = 'common', showDependencies = false, excludePaths = [] }: EntryFilterOptions = {}): EntryFilter {
   const hiddenPaths = new Set([
     ...defaultHiddenPaths,
     ...getProtectedPaths(channel),
@@ -51,7 +52,9 @@ export function createEntryFilter({ channel = 'panel', profile = 'common', exclu
   ])
   const isLog = profile === 'log'
   return {
-    matchName: (name, resolvedPath) => !excludeRegExp.test(name) && !hiddenPaths.has(resolvedPath),
+    matchName: (name, resolvedPath) => !excludeRegExp.test(name)
+      && (showDependencies || !dependencyRegExp.test(name))
+      && !hiddenPaths.has(resolvedPath),
     matchStats: isLog
       ? (name, stats) => stats.isDirectory() || name.endsWith('.log')
       : () => true,

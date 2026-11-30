@@ -8,7 +8,7 @@ import { API_STATUS_CODE } from '../../utils/httpUtil'
 import { logger } from '../../utils/logger'
 import { APP_DIR_PATH, APP_FILE_TYPES } from '../type'
 import { checkPathAccess, checkPathBoundary, checkPathMutable, isProtectedPath, isProtectedTarget } from './access'
-import { excludeRegExp } from './constants'
+import { dependencyRegExp, excludeRegExp } from './constants'
 import { transferFsError } from './fsError'
 
 interface FileInfo {
@@ -138,7 +138,7 @@ export function fileDownload(fileOrFolderPath: string, response: Response, chann
     response.attachment(`${fileName}.zip`)
     archive.pipe(response)
     archive.directory(fileOrFolderPath, fileName, (entry) => {
-      if (excludeRegExp.test(entry.name)) {
+      if (excludeRegExp.test(entry.name) || dependencyRegExp.test(entry.name)) {
         return false
       }
       const entryPath = nodePath.join(fileOrFolderPath, entry.name)
