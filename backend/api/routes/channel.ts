@@ -4,7 +4,7 @@ import express from 'express'
 import { API_STATUS_CODE } from '../../utils/httpUtil'
 import db from '../../db'
 import { validatePageFixedParams, validateRequestParams } from '../../utils'
-import { getChannelReferences, getChannelTags, pushChannel, TEST_NOTIFY_CONTENT, TEST_NOTIFY_TITLE } from '../../core/channel'
+import { CHANNEL_TYPES, getChannelReferences, getChannelTags, pushChannel, TEST_NOTIFY_CONTENT, TEST_NOTIFY_TITLE } from '../../core/channel'
 import { validateChannelPayload } from '../../core/channel/validation'
 import { buildTagContainsValue } from '../../utils/tagsUtil'
 
@@ -34,10 +34,22 @@ api.get('/page', async (request, response) => {
         name: { contains: request.query.search as string },
       })
     }
+    // 渠道类型过滤（支持逗号分隔多值）
     if (request.query.type) {
-      and.push({
-        type: { equals: request.query.type as string },
-      })
+      const types = (request.query.type as string).split(',').map(s => s.trim()).filter(Boolean)
+      if (types.some(t => !(CHANNEL_TYPES as readonly string[]).includes(t))) {
+        throw new Error('参数 type 无效（参数值类型错误）')
+      }
+      if (types.length === 1) {
+        and.push({
+          type: { equals: types[0] },
+        })
+      }
+      else if (types.length > 1) {
+        and.push({
+          type: { in: types },
+        })
+      }
     }
     // 标签存逗号分隔（首尾各带一个逗号），多个标签逐个 contains 取交集
     const tags = request.query.tags

@@ -10,6 +10,9 @@ const ChannelTypeMap = Object.fromEntries(
 ) as { [K in keyof typeof Channels]: (typeof Channels)[K]['type'] }
 export { ChannelTypeMap as ChannelType }
 
+// 渠道类型取值列表，供多值校验与遍历使用
+export const CHANNEL_TYPES = Object.values(ChannelTypeMap)
+
 export const CHANNEL_CONFIG_RULES = Object.fromEntries(
   Object.values(Channels).map(def => [def.type, def.configRules]),
 ) as Record<ChannelType, ValidateObjectRules>

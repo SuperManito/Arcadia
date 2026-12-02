@@ -11,6 +11,7 @@ import { logger } from '../../utils/logger'
 import db from '../../db'
 import {
   assertNotProtected,
+  DEP_STATUS_VALUES,
   DepStatus,
   ECOSYSTEMS,
   enqueueInstall,
@@ -143,6 +144,26 @@ function makeDelayedRunCallbacks(callbacks: RunnerCallbacks): RunnerCallbacks {
 }
 
 /**
+ * 状态过滤：逗号分隔多值，非法取值抛错而非静默返回空集
+ */
+function applyDepStatusFilter(and: dependencyManageWhereInput[], status: string) {
+  const values = status.split(',').map(s => s.trim()).filter(Boolean).map(Number)
+  if (values.some(v => !(DEP_STATUS_VALUES as readonly number[]).includes(v))) {
+    throw new Error('参数 status 无效（参数值类型错误）')
+  }
+  if (values.length === 1) {
+    and.push({
+      status: { equals: values[0] },
+    })
+  }
+  else if (values.length > 1) {
+    and.push({
+      status: { in: values },
+    })
+  }
+}
+
+/**
  * 获取依赖列表（分页）
  */
 api.get('/', async (request, response) => {
@@ -165,11 +186,7 @@ api.get('/', async (request, response) => {
     }
     // 状态过滤
     if (status) {
-      and.push({
-        status: {
-          equals: Number.parseInt(status),
-        },
-      })
+      applyDepStatusFilter(and, status)
     }
     // 搜索过滤（名称 / 备注）
     if (search) {
@@ -224,10 +241,7 @@ apiOpen.get('/v1/page', async (request, response) => {
       query: {
         search: [false, 'string', true],
         ecosystem: [false, ECOSYSTEMS],
-        status: [
-          false,
-          ['0', '1', '2', '3', '4', '5', '6'],
-        ],
+        status: [false, 'string', true],
       } as const,
     }, true)
     const { search, ecosystem, status } = params.query
@@ -241,11 +255,7 @@ apiOpen.get('/v1/page', async (request, response) => {
     }
     // 状态过滤
     if (status) {
-      and.push({
-        status: {
-          equals: Number.parseInt(status),
-        },
-      })
+      applyDepStatusFilter(and, status)
     }
     // 搜索过滤（名称 / 备注）
     if (search) {

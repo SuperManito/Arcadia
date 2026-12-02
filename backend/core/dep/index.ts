@@ -22,6 +22,9 @@ const socketEventName = SocketEvent.DEP_OPERATE
 
 export type DepStatusValue = (typeof DepStatus)[keyof typeof DepStatus]
 
+// 状态取值列表，供多值校验与遍历使用
+export const DEP_STATUS_VALUES = Object.values(DepStatus)
+
 const DEP_SCRIPT = path.join(APP_DIR_PATH.SHELL, 'utils/dep.sh')
 
 export const ECOSYSTEMS = [
