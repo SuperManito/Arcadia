@@ -11,7 +11,7 @@ import { buildTagContainsValue } from '../../utils/tagsUtil'
 const api: Express = express()
 
 /**
- * 渠道分页列表（个人设置管理页；不含 config，编辑与测试发送按 id 另行获取）
+ * 渠道分页列表
  */
 api.get('/page', async (request, response) => {
   try {
@@ -34,7 +34,7 @@ api.get('/page', async (request, response) => {
         name: { contains: request.query.search as string },
       })
     }
-    // 渠道类型过滤（支持逗号分隔多值）
+    // 渠道类型过滤
     if (request.query.type) {
       const types = (request.query.type as string).split(',').map(s => s.trim()).filter(Boolean)
       if (types.some(t => !(CHANNEL_TYPES as readonly string[]).includes(t))) {
@@ -239,6 +239,43 @@ api.delete('/', async (request, response) => {
     }
     await db.notificationChannel.$deleteById(id)
     response.send(API_STATUS_CODE.ok())
+  }
+  catch (e: any) {
+    response.send(API_STATUS_CODE.fail(e.message || e))
+  }
+})
+
+/**
+ * 批量删除渠道：被业务引用的逐条跳过，返回实际删除条数
+ */
+api.delete('/batch', async (request, response) => {
+  try {
+    const params = validateRequestParams(request, {
+      body: {
+        ids: [true, 'number[]'],
+      } as const,
+    }, true)
+    const { ids } = params.body
+    const channels = await db.notificationChannel.$list(
+      {
+        where: {
+          id: { in: ids },
+        },
+      },
+      {
+        select: { id: true },
+      },
+    )
+    const deletableIds: number[] = []
+    for (const channel of channels) {
+      const { alertRuleCount, directRuleCount, taskCount } = await getChannelReferences(channel.id)
+      if (alertRuleCount + directRuleCount + taskCount === 0)
+        deletableIds.push(channel.id)
+    }
+    let count = 0
+    if (deletableIds.length > 0)
+      count = (await db.notificationChannel.$deleteById(deletableIds)).count
+    response.send(API_STATUS_CODE.okData({ count }))
   }
   catch (e: any) {
     response.send(API_STATUS_CODE.fail(e.message || e))
