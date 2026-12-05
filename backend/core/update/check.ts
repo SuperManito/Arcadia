@@ -2,8 +2,9 @@ import type { GithubRelease } from './releases'
 import type { UpdateCheckResult, UpdateCheckSource } from './types'
 import { SocketEvent } from '../type/socket'
 import {
-  getConfigValue,
+  getConfigBool,
   getRuntimeModuleConfigReadonly,
+  isConfigEnabled,
   updateRuntimeConfigValue,
   updateRuntimeConfigValues,
 } from '../config'
@@ -122,14 +123,14 @@ async function runCheckAndPersist(source: UpdateCheckSource): Promise<UpdateChec
   const result = await checkForUpdate()
 
   if (result.target) {
-    const notified = await getConfigValue(ConfigKeyRuntime.UPDATE_NOTIFIED, ConfigModule.RUNTIME)
+    const notified = await getConfigBool(ConfigKeyRuntime.UPDATE_NOTIFIED, ConfigModule.RUNTIME)
     await updateRuntimeConfigValues([
       { key: ConfigKeyRuntime.UPDATE_PENDING_COMMIT, value: result.target.fullCommit },
       { key: ConfigKeyRuntime.UPDATE_PENDING_TAG, value: result.target.versionTag ?? '' },
     ])
 
     // 仅被动检测且未提醒过时推送消息；推送后标记，更新成功后清除
-    if (source === 'auto' && notified !== 'true') {
+    if (source === 'auto' && !notified) {
       const content = result.target.changelog?.trim() || '检测到新版本，请前往版本更新页面查看更多细节'
       await sendMessage({
         title: `发现 Arcadia 新版本 ${result.target.versionTag ?? ''}`,
@@ -173,7 +174,7 @@ async function runCheckAndPersist(source: UpdateCheckSource): Promise<UpdateChec
  */
 export async function triggerAutoCheckIfNeeded(): Promise<void> {
   const runtime = await getRuntimeModuleConfigReadonly()
-  if (runtime[ConfigKeyRuntime.UPDATE_UPGRADE_PENDING] === 'true')
+  if (isConfigEnabled(runtime[ConfigKeyRuntime.UPDATE_UPGRADE_PENDING]))
     return
   if (runtime[ConfigKeyRuntime.UPDATE_PENDING_COMMIT])
     return
@@ -184,7 +185,8 @@ export async function triggerAutoCheckIfNeeded(): Promise<void> {
   if (lastAt > 0 && Date.now() - lastAt < updateConstants.UPDATE_CHECK_INTERVAL_MS)
     return
   // 开关只停止被动检测，不影响手动检查更新；放在最后是为了让频率内的常规请求不必多查一次库
-  if (await getConfigValue(ConfigKeySystem.UPDATE_AUTO_CHECK_ENABLED, ConfigModule.SYSTEM) !== 'true')
+  const enabled = await getConfigBool(ConfigKeySystem.UPDATE_AUTO_CHECK_ENABLED, ConfigModule.SYSTEM)
+  if (!enabled)
     return
   try {
     await requestUpdateCheck('auto')

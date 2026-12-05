@@ -80,7 +80,7 @@ export interface ConfigDataUser {
   username: string
   password: string
   totpSecret: string // TOTP 密钥（Base32 编码）
-  totpEnabled: boolean // 是否启用双重认证
+  totpEnabled: string // 是否启用双重认证
 }
 export interface ConfigDataRuntime {
   jwtSecret: string

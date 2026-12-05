@@ -24,7 +24,12 @@ import {
   validateConfigFieldKey,
 } from './update'
 
-export { updateCliConfigValues, updateRuntimeConfigValues, updateSystemConfigValues, updateUserConfigValues } from './update'
+export {
+  updateCliConfigValues,
+  updateRuntimeConfigValues,
+  updateSystemConfigValues,
+  updateUserConfigValues,
+} from './update'
 
 function validateConfigFieldModule(module: string) {
   const validModules = Object.values(ConfigModule) as ConfigModule[]
@@ -53,6 +58,23 @@ export async function getUserConfigValue(key: ConfigKeyUser) {
 }
 export async function getRuntimeConfigValue(key: ConfigKeyRuntime) {
   return getConfigValue(key, ConfigModule.RUNTIME)
+}
+
+/**
+ * 配置值的启用判定
+ */
+export function isConfigEnabled(value: string): boolean {
+  return value === 'true'
+}
+
+/**
+ * 读取布尔语义的配置项
+ */
+export async function getConfigBool(key: ConfigKey, module: ConfigModule, fallback = false): Promise<boolean> {
+  const value = await getConfigValue(key, module)
+  return value === ''
+    ? fallback
+    : isConfigEnabled(value)
 }
 
 /**
@@ -165,14 +187,7 @@ export async function getUserModuleConfig() {
 
   for (const key of Object.values(ConfigKeyUser)) {
     const value = map[key] || DEFAULT_CONFIG_VALUES[ConfigModule.USER][key]
-    switch (key) {
-      case ConfigKeyUser.TOTP_ENABLED:
-        result[key] = value === 'true'
-        break
-      default:
-        result[key] = value
-        break
-    }
+    result[key] = value
   }
 
   return result

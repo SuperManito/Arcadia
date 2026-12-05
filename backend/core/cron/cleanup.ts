@@ -1,5 +1,5 @@
 import { removeTask, setTask, validateCronExpression } from './engine'
-import { getConfigValue, updateConfigValue } from '../config'
+import { getConfigBool, getConfigValue, updateConfigValue } from '../config'
 import { ConfigKeySystem, ConfigModule } from '../type/config'
 import { runCleanup } from '../cleanup'
 import { logger } from '../../utils/logger'
@@ -37,8 +37,8 @@ export async function registerCleanupCron(cronExpression?: string) {
   setTask(CLEANUP_CRON_ID, expression, async () => {
     try {
       // 回调触发时检查是否启用（默认启用定时清理任务）
-      const enabled = await getConfigValue(ConfigKeySystem.CLEANUP_CRON_ENABLED, ConfigModule.SYSTEM)
-      if (enabled && enabled !== 'true') {
+      const enabled = await getConfigBool(ConfigKeySystem.CLEANUP_CRON_ENABLED, ConfigModule.SYSTEM, true)
+      if (!enabled) {
         return
       }
       await runCleanup()
