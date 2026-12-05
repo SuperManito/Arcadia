@@ -66,6 +66,7 @@ export enum ConfigKeySystem {
   TASK_HISTORY_RETENTION_DAYS = 'taskHistoryRetentionDays',
   CLEANUP_CRON_EXPRESSION = 'cleanupCronExpression',
   CLEANUP_CRON_ENABLED = 'cleanupCronEnabled',
+  UPDATE_AUTO_CHECK_ENABLED = 'updateAutoCheckEnabled',
 }
 /**
  * 所有配置键类型
@@ -119,6 +120,7 @@ export interface ConfigDataSystem {
   taskHistoryRetentionDays: string
   cleanupCronExpression: string
   cleanupCronEnabled: string
+  updateAutoCheckEnabled: string
 }
 export interface ConfigData {
   [ConfigModule.RUNTIME]: ConfigDataRuntime
@@ -182,6 +184,7 @@ export const DEFAULT_CONFIG_VALUES: DefaultConfigValues = {
     [ConfigKeySystem.TASK_HISTORY_RETENTION_DAYS]: '7',
     [ConfigKeySystem.CLEANUP_CRON_EXPRESSION]: '',
     [ConfigKeySystem.CLEANUP_CRON_ENABLED]: 'true',
+    [ConfigKeySystem.UPDATE_AUTO_CHECK_ENABLED]: 'true',
   },
 }
 

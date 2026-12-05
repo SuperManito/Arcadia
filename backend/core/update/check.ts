@@ -10,7 +10,7 @@ import {
 import { sendMessage } from '../message'
 import { MessageCategory, MessageType } from '../type/message'
 import { socketCommon } from '../../server/socketCommon'
-import { ConfigKeyRuntime, ConfigModule } from '../type/config'
+import { ConfigKeyRuntime, ConfigKeySystem, ConfigModule } from '../type/config'
 import { logger } from '../../utils/logger'
 import { updateConstants } from './constants'
 import { fetchLatestRelease } from './releases'
@@ -182,6 +182,9 @@ export async function triggerAutoCheckIfNeeded(): Promise<void> {
     return
   const lastAt = Number(runtime[ConfigKeyRuntime.UPDATE_CHECK_LAST_AT]) || 0
   if (lastAt > 0 && Date.now() - lastAt < updateConstants.UPDATE_CHECK_INTERVAL_MS)
+    return
+  // 开关只停止被动检测，不影响手动检查更新；放在最后是为了让频率内的常规请求不必多查一次库
+  if (await getConfigValue(ConfigKeySystem.UPDATE_AUTO_CHECK_ENABLED, ConfigModule.SYSTEM) !== 'true')
     return
   try {
     await requestUpdateCheck('auto')

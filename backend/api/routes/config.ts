@@ -110,6 +110,7 @@ API.post('/system', async (request: Request, response: Response) => {
         taskHistoryRetentionDays: [false, 'string', true],
         cleanupCronExpression: [false, 'string', true],
         cleanupCronEnabled: [false, 'string', true],
+        updateAutoCheckEnabled: [false, 'string', true],
       } as const,
     }, true)
     const body = params.body
