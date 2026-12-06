@@ -115,7 +115,7 @@ export async function sendMessage(data: MessageData): Promise<boolean> {
     category: msg.category,
     type: msg.type,
     title: msg.title,
-    create_time: msg.create_time,
+    create_time: msg.create_time.toISOString(),
   })
 
   return true

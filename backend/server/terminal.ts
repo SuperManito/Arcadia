@@ -2,6 +2,7 @@ import type { Server, Socket } from 'socket.io'
 import { SocketEvent } from '../core/type/socket'
 import { APP_ROOT_DIR } from '../core/type'
 import { socketAuthMiddleware } from './socket'
+import { socketCommon } from './socketCommon'
 // import { logger } from '../utils/logger'
 
 const MAX_PTY_SESSIONS = 20
@@ -95,17 +96,17 @@ export async function initTerminalServer(io: Server) {
       command?: string
     } = {}) => {
       if (!options || typeof options !== 'object') {
-        socket.emit(SocketEvent.TERMINAL_ERROR, 'Invalid terminal options')
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_ERROR, { message: 'Invalid terminal options' })
         return
       }
 
       // 每个 socket 只允许一个 PTY 会话
       if (sessions.has(socket.id)) {
-        socket.emit(SocketEvent.TERMINAL_ERROR, 'Session already exists')
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_ERROR, { message: 'Session already exists' })
         return
       }
       if (sessions.size >= MAX_PTY_SESSIONS) {
-        socket.emit(SocketEvent.TERMINAL_ERROR, 'Terminal session limit reached')
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_ERROR, { message: 'Terminal session limit reached' })
         return
       }
 
@@ -115,7 +116,7 @@ export async function initTerminalServer(io: Server) {
       }
       catch {
         // logger.error('Failed to create PTY process:', err)
-        socket.emit(SocketEvent.TERMINAL_ERROR, 'Failed to create terminal')
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_ERROR, { message: 'Failed to create terminal' })
         return
       }
 
@@ -124,25 +125,25 @@ export async function initTerminalServer(io: Server) {
 
       // PTY → 客户端
       ptyProcess.onData((data: string) => {
-        socket.emit(SocketEvent.TERMINAL_OUTPUT, data)
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_OUTPUT, { data })
       })
 
       // PTY 退出
       ptyProcess.onExit(({ exitCode }) => {
-        socket.emit(SocketEvent.TERMINAL_EXIT, exitCode)
+        socketCommon.emitTo(socket, SocketEvent.TERMINAL_EXIT, { exitCode })
         sessions.delete(socket.id)
         // logger.info(`Terminal session ended (sid: ${socket.id}, code: ${exitCode})`)
       })
 
-      socket.emit(SocketEvent.TERMINAL_READY)
+      socketCommon.emitTo(socket, SocketEvent.TERMINAL_READY, {})
     })
 
     // 客户端 → PTY
-    socket.on(SocketEvent.TERMINAL_INPUT, (data: string) => {
+    socket.on(SocketEvent.TERMINAL_INPUT, (payload: { data?: unknown }) => {
       const pty = sessions.get(socket.id)
-      if (pty && typeof data === 'string') {
+      if (pty && typeof payload?.data === 'string') {
         try {
-          pty.write(data)
+          pty.write(payload.data)
         }
         catch {}
       }

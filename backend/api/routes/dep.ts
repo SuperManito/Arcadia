@@ -139,7 +139,7 @@ function makeDelayedRunCallbacks(callbacks: RunnerCallbacks): RunnerCallbacks {
     onStdout: (runId, data) => schedule(() => callbacks.onStdout(runId, data)),
     onStderr: (runId, data) => schedule(() => callbacks.onStderr(runId, data)),
     onError: (runId, error) => schedule(() => callbacks.onError(runId, error)),
-    onExit: runId => schedule(() => callbacks.onExit(runId)),
+    onExit: (runId, exitCode) => schedule(() => callbacks.onExit(runId, exitCode)),
   }
 }
 

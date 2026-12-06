@@ -6,6 +6,7 @@ import { Buffer } from 'node:buffer'
 import { SocketEvent } from '../core/type/socket'
 import db from '../db'
 import { getDaemonLogFilePath } from '../core/daemon'
+import { socketCommon } from './socketCommon'
 
 // 单次推送最大字节数，超出时只读最新部分
 const MAX_EMIT_BYTES = 1024 * 1024 // 1 MB
@@ -62,7 +63,10 @@ async function flushLog(state: LogWatchState, socket: Socket): Promise<void> {
         await fd.close()
       }
       if (socket.connected && bytesRead > 0) {
-        socket.emit(SocketEvent.DAEMON_LOG_DATA, buf.subarray(0, bytesRead).toString('utf-8'))
+        socketCommon.emitTo(socket, SocketEvent.DAEMON_LOG_DATA, {
+          id: state.taskId,
+          content: buf.subarray(0, bytesRead).toString('utf-8'),
+        })
       }
     }
     else if (newSize < state.lastSize) {

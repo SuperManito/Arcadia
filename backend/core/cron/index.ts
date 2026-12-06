@@ -3,7 +3,7 @@ import { removeTask, setTask, validateCronExpression } from './engine'
 import db from '../../db'
 import { logger } from '../../utils/logger'
 import { getLatestRunningInstance, liveLogRegistered, runCronTask } from './taskRunner'
-import { makeSocketRunCallbacks } from '../executor'
+import { makeSocketRunCallbacks, toExitCode } from '../executor'
 import { registerCleanupCron } from './cleanup'
 
 export { getAllRunningInstances, isTaskRunning, runCronTask, stopCronTask } from './taskRunner'
@@ -30,9 +30,9 @@ export function registerLiveLogEvent(taskId: number) {
       child.stderr?.on('data', (data: { toString: () => string }) => {
         callbacks.onStderr(runId, data.toString())
       })
-      child.once('close', () => {
+      child.once('close', (code, signal) => {
         liveLogRegistered.delete(runId)
-        callbacks.onExit(runId)
+        callbacks.onExit(runId, toExitCode(code, signal))
       })
     }
     return { running: true, runId }

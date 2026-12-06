@@ -1,5 +1,5 @@
-import type { Server } from 'socket.io'
-import type { SocketEvent } from '../core/type/socket'
+import type { Server, Socket } from 'socket.io'
+import type { SocketServerPayloads } from '../core/type/socket'
 
 export const socketCommon = {
   getSocket() {
@@ -8,10 +8,14 @@ export const socketCommon = {
   setSocket(io: Server) {
     globalThis.io = io
   },
-  emit(name: SocketEvent, data: any) {
+  /** 向所有连接广播 */
+  emit<E extends keyof SocketServerPayloads>(name: E, data: SocketServerPayloads[E]) {
     const io = this.getSocket()
     if (io) {
       io.emit(name, data)
     }
+  },
+  emitTo<E extends keyof SocketServerPayloads>(socket: Socket, name: E, data: SocketServerPayloads[E]) {
+    socket.emit(name, data)
   },
 }

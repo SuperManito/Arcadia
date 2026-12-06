@@ -335,9 +335,9 @@ api.post('/file/debug', (request, response) => {
         cleanup()
         callbacks.onError(id, err)
       },
-      onExit(id) {
+      onExit(id, exitCode) {
         cleanup()
-        callbacks.onExit(id)
+        callbacks.onExit(id, exitCode)
       },
     }, runId)
     response.send(API_STATUS_CODE.okData({ runId, tempFile: tempFilePath }))

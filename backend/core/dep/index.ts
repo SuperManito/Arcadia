@@ -375,7 +375,7 @@ function finishLiveTask(batch: LiveBatch, action: 'install' | 'uninstall', index
   }
   if (batch.total > 1)
     batch.callbacks.onStdout(batch.runId, `完成：成功 ${batch.total} 个\n`)
-  batch.callbacks.onExit(batch.runId)
+  batch.callbacks.onExit(batch.runId, 0)
 }
 
 export function enqueueInstall(deps: DepTask[], live?: LiveOptions) {
