@@ -6,6 +6,7 @@ import { Buffer } from 'node:buffer'
 import { SocketEvent } from '../core/type/socket'
 import db from '../db'
 import { getDaemonLogFilePath } from '../core/daemon'
+import { socketCommon } from './socketCommon'
 
 // 单次推送最大字节数，超出时只读最新部分
 const MAX_EMIT_BYTES = 1024 * 1024 // 1 MB
@@ -62,7 +63,10 @@ async function flushLog(state: LogWatchState, socket: Socket): Promise<void> {
         await fd.close()
       }
       if (socket.connected && bytesRead > 0) {
-        socket.emit(SocketEvent.DAEMON_LOG_DATA, buf.subarray(0, bytesRead).toString('utf-8'))
+        socketCommon.emitTo(socket, SocketEvent.DAEMON_LOG_DATA, {
+          id: state.taskId,
+          content: buf.subarray(0, bytesRead).toString('utf-8'),
+        })
       }
     }
     else if (newSize < state.lastSize) {
@@ -123,7 +127,14 @@ async function startWatching(socket: Socket, taskId: number, filePath: string): 
     return
   }
 
-  state = { taskId, filePath, lastSize, watcher, timer: null, flushing: false }
+  state = {
+    taskId,
+    filePath,
+    lastSize,
+    watcher,
+    timer: null,
+    flushing: false,
+  }
   watchStates.set(socket.id, state)
 }
 
@@ -134,7 +145,9 @@ export function initDaemonLogServer(io: Server): void {
   io.on('connection', (socket: Socket) => {
     socket.on(SocketEvent.DAEMON_LOG_SUBSCRIBE, async (payload: unknown) => {
       try {
-        const id = typeof payload === 'object' && payload !== null ? (payload as { id?: unknown }).id : undefined
+        const id = typeof payload === 'object' && payload !== null
+          ? (payload as { id?: unknown }).id
+          : undefined
         if (typeof id !== 'number' || !Number.isInteger(id) || id <= 0) {
           return
         }

@@ -29,7 +29,9 @@ export function socketAuthMiddleware(socket: Socket, next: (err?: Error) => void
     next(new Error('unauthorized'))
     return
   }
-  jwt.verify(token, getJwtSecretSync(), { algorithms: ['HS256'] }, ((err, decoded) => {
+  jwt.verify(token, getJwtSecretSync(), {
+    algorithms: ['HS256'],
+  }, ((err, decoded) => {
     if (err) {
       next(new Error('unauthorized'))
     }
@@ -68,7 +70,7 @@ export function emitTaskStarted(task: Pick<tasksModel, 'id' | 'name' | 'type'>, 
     taskName: task.name,
     taskType: task.type,
     manual,
-    startTime: Date.now(),
+    startedAt: new Date().toISOString(),
   })
 }
 
@@ -78,7 +80,7 @@ export function emitTaskCompleted(info: taskRunInfo) {
     taskName: info.task.name,
     taskType: info.task.type,
     manual: info.manual,
-    completedTime: Date.now(),
+    completedAt: new Date().toISOString(),
     duration: info.duration,
     success: info.success,
   })

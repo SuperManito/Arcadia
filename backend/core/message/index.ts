@@ -66,12 +66,18 @@ export async function sendMessage(data: MessageData): Promise<boolean> {
   const category = data.category || MessageCategory.SYSTEM
   const type = data.type || MessageType.INFO
 
-  validateObject({ title, content, category, type }, [
-    ['title', [true, 'string']],
-    ['content', [true, 'string']],
-    ['category', [false, Object.values(MessageCategory)]],
-    ['type', [false, Object.values(MessageType)]],
-  ])
+  validateObject({ title, content, category, type }, {
+    title: [true, 'string'],
+    content: [true, 'string'],
+    category: [
+      false,
+      Object.values(MessageCategory),
+    ],
+    type: [
+      false,
+      Object.values(MessageType),
+    ],
+  })
 
   const contentHash = createHash('md5').update(content).digest('hex')
   const fingerprint = `${category}:${type}:${title}:${contentHash}`
@@ -109,7 +115,7 @@ export async function sendMessage(data: MessageData): Promise<boolean> {
     category: msg.category,
     type: msg.type,
     title: msg.title,
-    create_time: msg.create_time,
+    create_time: msg.create_time.toISOString(),
   })
 
   return true

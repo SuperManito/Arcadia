@@ -1,6 +1,6 @@
 import { Secret, TOTP } from 'otpauth'
-import { getUserConfigValue, updateUserConfigValue, updateUserConfigValues } from './index'
-import { ConfigKeyUser } from '../type/config'
+import { getConfigBool, getUserConfigValue, updateUserConfigValue, updateUserConfigValues } from './index'
+import { ConfigKeyUser, ConfigModule } from '../type/config'
 
 /**
  * TOTP 设置结果
@@ -64,7 +64,10 @@ export function verifyTOTPCode(
     })
 
     // 将 number 转为字符串传给 TOTP 库
-    const delta = totp.validate({ token: ''.concat(code), window })
+    const delta = totp.validate({
+      token: ''.concat(code),
+      window,
+    })
     return delta !== null
   }
   catch {
@@ -76,13 +79,7 @@ export function verifyTOTPCode(
  * 检查当前用户是否启用了 TOTP
  */
 export async function isTOTPEnabled() {
-  try {
-    const enabled = await getUserConfigValue(ConfigKeyUser.TOTP_ENABLED)
-    return enabled === 'true'
-  }
-  catch {
-    return false
-  }
+  return await getConfigBool(ConfigKeyUser.TOTP_ENABLED, ConfigModule.USER)
 }
 
 /**

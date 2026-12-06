@@ -2,15 +2,16 @@ import type { GithubRelease } from './releases'
 import type { UpdateCheckResult, UpdateCheckSource } from './types'
 import { SocketEvent } from '../type/socket'
 import {
-  getConfigValue,
+  getConfigBool,
   getRuntimeModuleConfigReadonly,
+  isConfigEnabled,
   updateRuntimeConfigValue,
   updateRuntimeConfigValues,
 } from '../config'
 import { sendMessage } from '../message'
 import { MessageCategory, MessageType } from '../type/message'
 import { socketCommon } from '../../server/socketCommon'
-import { ConfigKeyRuntime, ConfigModule } from '../type/config'
+import { ConfigKeyRuntime, ConfigKeySystem, ConfigModule } from '../type/config'
 import { logger } from '../../utils/logger'
 import { updateConstants } from './constants'
 import { fetchLatestRelease } from './releases'
@@ -81,10 +82,17 @@ export async function checkForUpdate(): Promise<UpdateCheckResult> {
     latestRelease = await fetchLatestRelease()
   }
   catch {}
-  const targetVersionTag = latestRelease?.tag_name ? latestRelease.tag_name.replace(/^v/, '') : null
+  const targetVersionTag = latestRelease?.tag_name
+    ? latestRelease.tag_name.replace(/^v/, '')
+    : null
   // 更新说明始终取最新正式 Release 正文，不做版本匹配
   const changelog = latestRelease?.body ?? null
-  const target = { versionTag: targetVersionTag, commit: remoteHead.slice(0, 7), fullCommit: remoteHead, changelog }
+  const target = {
+    versionTag: targetVersionTag,
+    commit: remoteHead.slice(0, 7),
+    fullCommit: remoteHead,
+    changelog,
+  }
 
   return { status: UpdateCheckStatus.UPDATE_AVAILABLE, current, target }
 }
@@ -115,14 +123,14 @@ async function runCheckAndPersist(source: UpdateCheckSource): Promise<UpdateChec
   const result = await checkForUpdate()
 
   if (result.target) {
-    const notified = await getConfigValue(ConfigKeyRuntime.UPDATE_NOTIFIED, ConfigModule.RUNTIME)
+    const notified = await getConfigBool(ConfigKeyRuntime.UPDATE_NOTIFIED, ConfigModule.RUNTIME)
     await updateRuntimeConfigValues([
       { key: ConfigKeyRuntime.UPDATE_PENDING_COMMIT, value: result.target.fullCommit },
       { key: ConfigKeyRuntime.UPDATE_PENDING_TAG, value: result.target.versionTag ?? '' },
     ])
 
     // 仅被动检测且未提醒过时推送消息；推送后标记，更新成功后清除
-    if (source === 'auto' && notified !== 'true') {
+    if (source === 'auto' && !notified) {
       const content = result.target.changelog?.trim() || '检测到新版本，请前往版本更新页面查看更多细节'
       await sendMessage({
         title: `发现 Arcadia 新版本 ${result.target.versionTag ?? ''}`,
@@ -144,7 +152,10 @@ async function runCheckAndPersist(source: UpdateCheckSource): Promise<UpdateChec
   // 成功检测刷新检测时间并清除失败标记；失败记录失败时间，停止被动重试
   if (result.status !== UpdateCheckStatus.ERROR) {
     await updateRuntimeConfigValues([
-      { key: ConfigKeyRuntime.UPDATE_CHECK_LAST_AT, value: String(Date.now()) },
+      {
+        key: ConfigKeyRuntime.UPDATE_CHECK_LAST_AT,
+        value: String(Date.now()),
+      },
       { key: ConfigKeyRuntime.UPDATE_CHECK_FAILED_AT, value: '' },
     ])
   }
@@ -163,7 +174,7 @@ async function runCheckAndPersist(source: UpdateCheckSource): Promise<UpdateChec
  */
 export async function triggerAutoCheckIfNeeded(): Promise<void> {
   const runtime = await getRuntimeModuleConfigReadonly()
-  if (runtime[ConfigKeyRuntime.UPDATE_UPGRADE_PENDING] === 'true')
+  if (isConfigEnabled(runtime[ConfigKeyRuntime.UPDATE_UPGRADE_PENDING]))
     return
   if (runtime[ConfigKeyRuntime.UPDATE_PENDING_COMMIT])
     return
@@ -172,6 +183,10 @@ export async function triggerAutoCheckIfNeeded(): Promise<void> {
     return
   const lastAt = Number(runtime[ConfigKeyRuntime.UPDATE_CHECK_LAST_AT]) || 0
   if (lastAt > 0 && Date.now() - lastAt < updateConstants.UPDATE_CHECK_INTERVAL_MS)
+    return
+  // 开关只停止被动检测，不影响手动检查更新；放在最后是为了让频率内的常规请求不必多查一次库
+  const enabled = await getConfigBool(ConfigKeySystem.UPDATE_AUTO_CHECK_ENABLED, ConfigModule.SYSTEM)
+  if (!enabled)
     return
   try {
     await requestUpdateCheck('auto')

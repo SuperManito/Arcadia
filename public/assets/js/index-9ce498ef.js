@@ -1,0 +1,1 @@
+import{x as e}from"./index-b3489326.js";function t(t){let n=e();return{prefixCls:`${n.prefixCls}-${t}`,prefixVar:n.prefixCls}}export{t};

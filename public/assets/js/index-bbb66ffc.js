@@ -1,0 +1,1 @@
+import{i as e,r as t}from"./index-2ac5515f.js";import{uu as n}from"./index-7ccf5e8d.js";var r=t(`run-cmd-modal`,()=>({runCmd:n()}));function i(){let t=r(),{runCmd:n}=e(t);return{runCmd:n}}export{i as t};

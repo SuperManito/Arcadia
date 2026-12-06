@@ -1,9 +1,10 @@
-import { exec, execFile } from 'node:child_process'
+import type { ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
+import { constants } from 'node:os'
 import { SocketEvent } from '../type/socket'
 import { getNeatContent } from '../file'
 import { socketCommon } from '../../server/socketCommon'
 import { randomString } from '../../utils'
-import { API_STATUS_CODE } from '../../utils/httpUtil'
 import { APP_ROOT_DIR } from '../type'
 import { CLI_CMD } from '../type/cli'
 
@@ -30,7 +31,7 @@ export interface RunnerCallbacks {
   onStdout: (runId: string, data: string) => void
   onStderr: (runId: string, data: string) => void
   onError: (runId: string, err: Error) => void
-  onExit: (runId: string) => void
+  onExit: (runId: string, exitCode: number) => void
 }
 
 /**
@@ -39,7 +40,9 @@ export interface RunnerCallbacks {
 export function buildOptionsArgs(options: RunOption[]): string[] {
   return options
     .filter(item => item.key)
-    .flatMap(item => (item.value != null && item.value !== '') ? [item.key, item.value] : [item.key])
+    .flatMap(item => (item.value != null && item.value !== '')
+      ? [item.key, item.value]
+      : [item.key])
 }
 
 /**
@@ -64,23 +67,32 @@ export function buildRunCodeFileCmd(
 ): [string, string[]] {
   const optionsArgs = buildOptionsArgs(options)
   const envCmdStr = buildEnvCmdStr(envs)
-  const baseCmd = `cd ${APP_ROOT_DIR} ; ${envCmdStr ? `${envCmdStr} >/dev/null 2>&1 ; ` : ''}${CLI_CMD.RUN} "$1" "\${@:2}"`
-  return [baseCmd, [filePath, ...optionsArgs]]
+  const baseCmd = `cd ${APP_ROOT_DIR} ; ${envCmdStr
+    ? `${envCmdStr} >/dev/null 2>&1 ; `
+    : ''}${CLI_CMD.RUN} "$1" "\${@:2}"`
+  return [
+    baseCmd,
+    [filePath, ...optionsArgs],
+  ]
 }
 
 /**
- * 执行 Shell 命令
- *
- * @param cmd 要执行的 shell 命令（原始命令，无需额外处理）
- * @param callbacks 各阶段回调
- * @returns 事件id（runId）
+ * 信号终止时 close 事件的 code 为 null，沿用 shell 的约定折算为 128 + 信号编号
  */
-export function runShellCmd(cmd: string, callbacks: RunnerCallbacks): string {
-  const runId = randomString(16)
-  const fullCmd = `cd ${APP_ROOT_DIR} ; ${cmd}`
+export function toExitCode(code: number | null, signal: NodeJS.Signals | null): number {
+  return code ?? (128 + (signal ? constants.signals[signal] : 0))
+}
+
+/**
+ * 输出只做转发：exec/execFile 会另外累积完整输出，超过 maxBuffer（默认 1MB）后终止子进程
+ */
+function trackRun(runId: string, child: ChildProcess, callbacks: RunnerCallbacks) {
   let done = false
-  const child = exec(fullCmd, { shell: '/bin/bash', encoding: 'utf-8' })
-  runningExecTasks[runId] = { startedAt: new Date() }
+  runningExecTasks[runId] = {
+    startedAt: new Date(),
+  }
+  child.stdout?.setEncoding('utf-8')
+  child.stderr?.setEncoding('utf-8')
   child.stdout?.on('data', (data: string) => {
     callbacks.onStdout(runId, getNeatContent(data))
   })
@@ -94,14 +106,26 @@ export function runShellCmd(cmd: string, callbacks: RunnerCallbacks): string {
     delete runningExecTasks[runId]
     callbacks.onError(runId, err)
   })
-  child.on('close', () => {
+  child.on('close', (code, signal) => {
     if (done)
       return
     done = true
     delete runningExecTasks[runId]
-    callbacks.onExit(runId)
+    callbacks.onExit(runId, toExitCode(code, signal))
   })
+}
 
+/**
+ * 执行 Shell 命令
+ *
+ * @param cmd 要执行的 shell 命令（原始命令，无需额外处理）
+ * @param callbacks 各阶段回调
+ * @returns 事件id（runId）
+ */
+export function runShellCmd(cmd: string, callbacks: RunnerCallbacks): string {
+  const runId = randomString(16)
+  const child = spawn('/bin/bash', ['-c', `cd ${APP_ROOT_DIR} ; ${cmd}`])
+  trackRun(runId, child, callbacks)
   return runId
 }
 
@@ -124,30 +148,8 @@ export function runCodeFile(
 ): string {
   const runId = preRunId ?? randomString(16)
   const [baseCmd, args] = buildRunCodeFileCmd(filePath, options, envs)
-  let done = false
-  const child = execFile('bash', ['-c', baseCmd, '--', ...args], { encoding: 'utf-8' })
-  runningExecTasks[runId] = { startedAt: new Date() }
-
-  child.stdout?.on('data', (data: string) => {
-    callbacks.onStdout(runId, getNeatContent(data))
-  })
-  child.stderr?.on('data', (data: string) => {
-    callbacks.onStderr(runId, getNeatContent(data))
-  })
-  child.on('error', (err) => {
-    if (done)
-      return
-    done = true
-    delete runningExecTasks[runId]
-    callbacks.onError(runId, err)
-  })
-  child.on('close', () => {
-    if (done)
-      return
-    done = true
-    delete runningExecTasks[runId]
-    callbacks.onExit(runId)
-  })
+  const child = spawn('bash', ['-c', baseCmd, '--', ...args])
+  trackRun(runId, child, callbacks)
   return runId
 }
 
@@ -155,7 +157,12 @@ export function runCodeFile(
  * 构造空运行回调（不推送任何 Socket 事件）
  */
 export function makeNoopRunCallbacks(): RunnerCallbacks {
-  return { onStdout() {}, onStderr() {}, onError() {}, onExit() {} }
+  return {
+    onStdout() {},
+    onStderr() {},
+    onError() {},
+    onExit() {},
+  }
 }
 
 /**
@@ -165,16 +172,35 @@ export function makeSocketRunCallbacks(): RunnerCallbacks {
   const name = SocketEvent.RUN_LOG
   return {
     onStdout(runId, data) {
-      socketCommon.emit(name, API_STATUS_CODE.okData({ runId, log: data, stream: 'stdout', over: false }))
+      socketCommon.emit(name, {
+        runId,
+        log: data,
+        stream: 'stdout',
+        over: false,
+      })
     },
     onStderr(runId, data) {
-      socketCommon.emit(name, API_STATUS_CODE.okData({ runId, log: data, stream: 'stderr', over: false }))
+      socketCommon.emit(name, {
+        runId,
+        log: data,
+        stream: 'stderr',
+        over: false,
+      })
     },
     onError(runId, err) {
-      socketCommon.emit(name, API_STATUS_CODE.okData({ runId, log: err.message, stream: 'stderr', over: true }))
+      socketCommon.emit(name, {
+        runId,
+        log: err.message,
+        stream: 'stderr',
+        over: true,
+      })
     },
-    onExit(runId) {
-      socketCommon.emit(name, API_STATUS_CODE.ok('run over', { runId, over: true }))
+    onExit(runId, exitCode) {
+      socketCommon.emit(name, {
+        runId,
+        over: true,
+        exitCode,
+      })
     },
   }
 }
