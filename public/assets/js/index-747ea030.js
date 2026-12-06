@@ -1,0 +1,1 @@
+import{t as e}from"./index-367e81ae.js";import{nl as t}from"./index-7ccf5e8d.js";function n(){return{getEnableTransition:t(()=>e.transitionSetting.enable),getOpenNProgress:t(()=>e.transitionSetting.openNProgress),getOpenPageLoading:t(()=>!!e.transitionSetting.openPageLoading),getBasicTransition:t(()=>e.transitionSetting.basicTransition)}}export{n as t};
