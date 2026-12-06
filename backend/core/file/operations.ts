@@ -7,7 +7,8 @@ import { getFsErrorMessage } from '../../utils/errorUtil'
 import { API_STATUS_CODE } from '../../utils/httpUtil'
 import { logger } from '../../utils/logger'
 import { APP_DIR_PATH, APP_FILE_TYPES } from '../type'
-import { checkPathAccess, checkPathBoundary, checkPathMutable, isProtectedPath, isProtectedTarget } from './access'
+// import { isProtectedPath, isProtectedTarget } from './access'
+import { checkPathAccess, checkPathBoundary, checkPathMutable } from './access'
 import { dependencyRegExp, excludeRegExp } from './constants'
 import { transferFsError } from './fsError'
 
@@ -111,7 +112,9 @@ export function fileMove(filePath: string, newPath: string, channel: FileChannel
 }
 
 /**
- * 文件下载，目录以 zip 形式返回，压缩时跳过被过滤规则排除及受保护的条目。
+ * 文件下载，目录以 zip 形式返回，压缩时跳过被过滤规则排除的条目。
+ *
+ * 暂不排除受保护条目：完整的备份还原功能上线前，用户只能靠下载目录备份 config 数据，待还原功能就绪后重新设计。
  */
 export function fileDownload(fileOrFolderPath: string, response: Response, channel: FileChannel = 'panel') {
   fileOrFolderPath = nodePath.resolve(fileOrFolderPath)
@@ -141,14 +144,15 @@ export function fileDownload(fileOrFolderPath: string, response: Response, chann
       if (excludeRegExp.test(entry.name) || dependencyRegExp.test(entry.name)) {
         return false
       }
-      const entryPath = nodePath.join(fileOrFolderPath, entry.name)
-      // 仅符号链接需要解析真实路径，避免为每个条目增加系统调用
-      const isProtected = entry.stats?.isSymbolicLink()
-        ? isProtectedTarget(entryPath, channel)
-        : isProtectedPath(entryPath, channel)
-      return isProtected
-        ? false
-        : entry
+      // const entryPath = nodePath.join(fileOrFolderPath, entry.name)
+      // // 仅符号链接需要解析真实路径，避免为每个条目增加系统调用
+      // const isProtected = entry.stats?.isSymbolicLink()
+      //   ? isProtectedTarget(entryPath, channel)
+      //   : isProtectedPath(entryPath, channel)
+      // return isProtected
+      //   ? false
+      //   : entry
+      return entry
     })
     archive.finalize().catch((err: Error) => {
       logger.error(`压缩归档完成失败: ${err?.message ?? err}`)
