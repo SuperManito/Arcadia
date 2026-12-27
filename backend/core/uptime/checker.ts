@@ -129,7 +129,8 @@ async function probeHttp(input: UptimeProbeInput, config: UptimeHttpConfig): Pro
       return fail('关键字未命中', status, ended)
     return {
       ok: true,
-      latency: ended - started,
+      // 与 probePing 同规：整型毫秒下成功耗时不低于 1，避免自监控场景显示 0 ms
+      latency: Math.max(1, ended - started),
       status_code: status,
       error: '',
       started_at: started,
@@ -215,7 +216,7 @@ function probeTcp(input: UptimeProbeInput, config: UptimeTcpConfig): Promise<Upt
     socket.once('connect', () => {
       settle({
         ok: true,
-        latency: Date.now() - started,
+        latency: Math.max(1, Date.now() - started),
         status_code: 0,
         error: '',
       })
@@ -270,7 +271,8 @@ function probePing(input: UptimeProbeInput): Promise<UptimeCheckResult> {
       if (parsed.ok === 1) {
         resolve({
           ok: true,
-          latency: Math.round(Number(parsed.avg) || 0),
+          // 亚毫秒 RTT 整型化会归零，兜到 1 避免显示成未测量
+          latency: Math.max(1, Math.round(Number(parsed.avg) || 0)),
           status_code: 0,
           error: '',
           started_at: started,
