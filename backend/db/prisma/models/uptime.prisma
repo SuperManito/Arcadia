@@ -1,0 +1,67 @@
+model uptimeMonitor {
+  id                Int       @id @default(autoincrement())
+  name              String // 唯一性由业务层保证
+  enabled           Int       @default(1)
+  type              String // "http" | "tcp" | "ping"
+  target            String // http: 完整 URL；tcp/ping: 主机名或 IP，tcp 端口在 config.port
+  config            String    @default("{}") // 类型专属参数 JSON 串
+  interval          Int       @default(5) // 检查间隔（分钟），整数 1-1440
+  fail_threshold    Int       @default(2) // 连续失败 N 次判定宕机，1..5
+  notify            Int       @default(1) // 1 宕机/恢复写消息中心
+  alert_channels    String    @default("") // 直推渠道 id 逗号串
+  remark            String    @default("")
+  last_check_time   DateTime? // 最近一次落库检查的发起时刻，仅用于展示与陈旧判定
+  next_check_time   DateTime? // 下次应检查的分钟槽，null 立即检查；调度 due 判定唯一依赖
+  streak_reset_time DateTime? // 连续失败计数起点，启用与改目标时重置
+  create_time       DateTime  @default(now())
+  update_time       DateTime  @default(now()) @updatedAt
+
+  @@index([enabled, next_check_time])
+  @@index([name])
+}
+
+// 检查明细：一次探测一行，短窗口时间轴与故障归因的唯一事实源
+model uptimeCheck {
+  id          Int      @id @default(autoincrement())
+  monitor_id  Int
+  check_time  DateTime // 探测发起时刻（非完成时刻），窗口分桶按此对齐
+  ok          Int // 1 成功 / 0 失败
+  latency     Int // 毫秒；失败记到超时点为止的耗时
+  status_code Int      @default(0) // HTTP 最终响应码；tcp/ping/失败/网络层错误为 0
+  error       String   @default("") // 归一化失败原因，截断 200 字符
+
+  @@index([monitor_id, check_time])
+  @@index([check_time])
+}
+
+// 日聚合：每监控项每天一行，检查落库同事务累加
+model uptimeDaily {
+  id          Int      @id @default(autoincrement())
+  monitor_id  Int
+  day         DateTime // 系统时区（getCronTimezone）本地日零点对应的 UTC 瞬间
+  total       Int      @default(0)
+  failed      Int      @default(0)
+  latency_sum Int      @default(0) // 仅成功检查的耗时和，读出时除以 success
+  success     Int      @default(0) // 成功计数（latency 均值分母）
+  latency_max Int      @default(0)
+
+  @@unique([monitor_id, day])
+  @@index([day])
+}
+
+// 故障事件：end_time 为 null 即进行中；宕机中当前态由此派生，监控项表不存状态列
+model uptimeIncident {
+  id                  Int       @id @default(autoincrement())
+  monitor_id          Int
+  start_time          DateTime // 回溯到连续失败链首个失败检查的 check_time，非判定时刻
+  end_time            DateTime? // null = 进行中
+  reason              String    @default("") // 触发时首个失败的 error
+  checks              Int       @default(1) // 累计失败次数，开档时写入已失败链长度，恢复后冻结
+  end_reason          String    @default("") // recovered | paused | reconfigured
+  down_notified_at    DateTime? // 宕机事件派发完成时刻
+  recover_notified_at DateTime? // 恢复事件派发完成时刻
+
+  @@index([monitor_id, start_time])
+  @@index([monitor_id, end_time])
+  @@index([end_time])
+}

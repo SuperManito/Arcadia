@@ -3,6 +3,7 @@ import type { envsGroupModel, envsModel } from './prisma/db'
 import { prisma } from './prisma/db'
 
 export type * from './prisma/db'
+export { Prisma } from './prisma/generated/prisma/client'
 
 export default prisma
 

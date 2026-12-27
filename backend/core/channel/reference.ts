@@ -1,5 +1,6 @@
 import db from '../../db'
 import { countTasksByAlertChannel } from '../cron/query'
+import { countMonitorsByAlertChannel } from '../uptime/query'
 
 /**
  * 渠道被业务引用的计数：删除前的占用检查出口，引用文案由调用方拼装
@@ -8,6 +9,7 @@ export async function getChannelReferences(channelId: number): Promise<{
   alertRuleCount: number
   directRuleCount: number
   taskCount: number
+  uptimeCount: number
 }> {
   const alertRuleCount = await db.messageAlertRuleChannel.count({
     where: { channelId },
@@ -21,5 +23,11 @@ export async function getChannelReferences(channelId: number): Promise<{
     WHERE c."channelId" = ${channelId}`
   const directRuleCount = Number(rows[0]?.count ?? 0)
   const taskCount = await countTasksByAlertChannel(channelId)
-  return { alertRuleCount, directRuleCount, taskCount }
+  const uptimeCount = await countMonitorsByAlertChannel(channelId)
+  return {
+    alertRuleCount,
+    directRuleCount,
+    taskCount,
+    uptimeCount,
+  }
 }
