@@ -1,10 +1,9 @@
 import type { uptimeMonitorModel } from '../../db'
-import type { UptimeProbeInput } from '../type/uptime'
 import type { MonitorPayloadInput } from './validation'
 import db from '../../db'
 import { probeUptime } from './checker'
 import { closeOpenIncidents } from './incident'
-import { initUptime } from './scheduler'
+import { initUptime, requestMonitorCheck, triggerMonitorChecks } from './scheduler'
 import { validateMonitorPayload, validateProbePayload } from './validation'
 import { UPTIME_MANUAL_CONCURRENCY } from '../type/uptime'
 
@@ -36,6 +35,8 @@ function parseIdList(raw: unknown): number[] {
 export async function createMonitor(body: MonitorPayloadInput): Promise<number> {
   const payload = await validateMonitorPayload(body)
   const created = await db.uptimeMonitor.$create(payload)
+  if (payload.enabled !== 0)
+    triggerMonitorChecks([created.id])
   return created.id
 }
 
@@ -83,6 +84,8 @@ export async function updateMonitor(body: MonitorPayloadInput & { id?: unknown }
       await closeOpenIncidents([id], 'reconfigured', tx)
     await tx.uptimeMonitor.$updateById({ id, data })
   })
+  if (enabling || reconfigured)
+    triggerMonitorChecks([id])
 }
 
 export async function deleteMonitors(rawId: unknown): Promise<number> {
@@ -145,6 +148,7 @@ export async function setMonitorsEnabled(rawId: unknown, enable: number): Promis
         next_check_time: null,
       },
     })
+    triggerMonitorChecks(targetIds)
   }
   return targetIds.length
 }
@@ -173,7 +177,8 @@ function releaseManualSlot(): void {
 }
 
 /**
- * 按已存配置即时探测：零副作用，不写库、不进状态机
+ * 手动立即检测：按已存配置探测并落库、进状态机，但不改动调度的 next_check_time；
+ * 停用项不记录也不探测，避免与 paused 派生状态矛盾
  */
 export async function runStoredMonitor(id: unknown) {
   const ids = parseIdList(id)
@@ -182,14 +187,18 @@ export async function runStoredMonitor(id: unknown) {
   const monitor = await db.uptimeMonitor.$getById(ids[0])
   if (!monitor)
     throw new Error('监控项不存在')
+  if (monitor.enabled !== 1)
+    throw new Error('监控项已停用，启用后才会记录检测')
   await acquireManualSlot()
   let result
   try {
-    result = await probeUptime({ type: monitor.type as UptimeProbeInput['type'], target: monitor.target, config: monitor.config })
+    result = await requestMonitorCheck(monitor.id)
   }
   finally {
     releaseManualSlot()
   }
+  if (!result)
+    throw new Error('该监控项正在检测中，请稍后重试')
   return {
     ok: result.ok,
     latency: result.latency,

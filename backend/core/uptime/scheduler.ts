@@ -67,6 +67,35 @@ async function onTick(): Promise<void> {
   }
 }
 
+/**
+ * 启用/改配置/新建后即时补跑，不等下一个分钟槽；与 tick 共用 pending 与全局并发，
+ * 批量启用由并发闸门自然限速
+ */
+export function triggerMonitorChecks(monitorIds: number[]): void {
+  for (const id of monitorIds) {
+    if (pending.has(id))
+      continue
+    pending.add(id)
+    queue.push(id)
+  }
+  pump()
+}
+
+/**
+ * 手动立即检测：走完整落库链路；tick 在途时返回 null 由调用方提示稍后重试
+ */
+export async function requestMonitorCheck(monitorId: number): Promise<UptimeCheckResult | null> {
+  if (pending.has(monitorId))
+    return null
+  pending.add(monitorId)
+  try {
+    return await runMonitorCheck(monitorId)
+  }
+  finally {
+    pending.delete(monitorId)
+  }
+}
+
 function pump(): void {
   while (runningSlots < UPTIME_GLOBAL_CONCURRENCY && queue.length > 0) {
     const monitorId = queue.shift() as number
