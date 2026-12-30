@@ -1,1 +1,0 @@
-import{C as e,T as t,l}from"./index-30c12902.js";var r=Symbol();function i(i,a=!0){let{on:o,off:s,reset:c,emit:n}=l(i??r),u,d;function f(e){let t=e||u||d;t&&s(t)}return e(()=>{a&&f()}),{on:function(e,{wait:l=150,immediate:r=!1,isPassPars:i=!0}={}){u=t(e,l),d=()=>{u()},o(i?u:()=>{u()}),r&&n()},off:f,reset:c,emit:n}}export{i as t};
