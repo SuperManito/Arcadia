@@ -20,13 +20,13 @@ let runningSlots = 0
  */
 export async function initUptime(): Promise<void> {
   if (!isPrimaryNodeInstance()) {
-    logger.info('[健康监测] 非主实例，跳过调度注册')
+    logger.info('健康监测非主实例，跳过调度注册')
     return
   }
   setTask(UPTIME_TICK_ID, '* * * * *', () => {
     onTick().catch((e: any) => logger.error('[健康监测] tick 执行异常', e))
   })
-  logger.info('[健康监测] 监测调度初始化完成')
+  logger.info('健康监测初始化完成')
 }
 
 /**
@@ -63,7 +63,7 @@ async function onTick(): Promise<void> {
   finally {
     // 入队中途抛错也要放行已排队项，否则检查会停摆到下一分钟
     pump()
-    compensateUptimeNotifications().catch((e: any) => logger.error('[健康监测] 通知补偿异常', e))
+    void compensateUptimeNotifications()
   }
 }
 
@@ -140,10 +140,8 @@ async function recordCheck(monitor: uptimeMonitorModel, result: UptimeCheckResul
   try {
     return await db.$transaction(async (tx) => {
       const fresh = await tx.uptimeMonitor.$getById(monitor.id)
-      if (!fresh) {
-        logger.warn('[健康监测] 监控项已删除，丢弃检查结果', JSON.stringify({ id: monitor.id }))
+      if (!fresh)
         return null
-      }
       // streak_reset_time 早于探测开始时间的编辑发生在读取快照之后，需比对探测所用配置本身
       if (fresh.enabled !== 1 || (fresh.streak_reset_time && fresh.streak_reset_time > checkTime)
         || fresh.type !== monitor.type || fresh.target !== monitor.target || fresh.config !== monitor.config) {
