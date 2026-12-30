@@ -156,18 +156,28 @@ async function recordCheck(monitor: uptimeMonitorModel, result: UptimeCheckResul
         error: result.error,
       })
       const latency = ok ? result.latency : 0
-      await tx.$executeRaw`
-        INSERT INTO uptimeDaily (monitor_id, day, total, failed, latency_sum, success, latency_max)
-        VALUES (${monitor.id}, ${day}, 1, ${1 - ok}, ${latency}, ${ok}, ${latency})
-        ON CONFLICT (monitor_id, day) DO UPDATE SET
-          total = total + 1,
-          failed = failed + ${1 - ok},
-          latency_sum = latency_sum + ${latency},
-          success = success + ${ok},
-          latency_max = MAX(latency_max, ${latency})
-      `
-      // 原生更新避免 @updatedAt 被每次检查刷成噪音
-      await tx.$executeRaw`UPDATE uptimeMonitor SET last_check_time = ${checkTime} WHERE id = ${monitor.id}`
+      await tx.uptimeDaily.upsert({
+        where: {
+          monitor_id_day: {
+            monitor_id: monitor.id,
+            day,
+          },
+        },
+        create: {
+          monitor_id: monitor.id,
+          day,
+          total: 1,
+          failed: 1 - ok,
+          latency_sum: latency,
+          success: ok,
+        },
+        update: {
+          total: { increment: 1 },
+          failed: { increment: 1 - ok },
+          latency_sum: { increment: latency },
+          success: { increment: ok },
+        },
+      })
       return fresh
     })
   }

@@ -243,19 +243,28 @@ export async function getUptimeStatusBars(monitorIds: number[]): Promise<UptimeB
   const byMonitor = new Map<number, UptimeSegment[]>()
   for (const id of monitorIds) {
     // 全历史开窗会扫描每个监控项的全部明细，逐项走 [monitor_id, check_time] 索引 + LIMIT 取最近检查
-    const rows = await db.$queryRaw<Array<{ check_time: string, ok: number, latency: number, status_code: number, error: string }>>`
-      SELECT check_time, ok, latency, status_code, error
-      FROM uptimeCheck
-      WHERE monitor_id = ${id}
-      ORDER BY check_time DESC
-      LIMIT ${UPTIME_STATUS_BAR_CHECK_LIMIT}
-    `
+    const rows = await db.uptimeCheck.$list(
+      {
+        where: { monitor_id: id },
+        orderBy: { check_time: 'desc' },
+        take: UPTIME_STATUS_BAR_CHECK_LIMIT,
+      },
+      {
+        select: {
+          check_time: true,
+          ok: true,
+          latency: true,
+          status_code: true,
+          error: true,
+        },
+      },
+    )
     if (rows.length === 0)
       continue
     const segments: UptimeSegment[] = []
     for (let i = rows.length - 1; i >= 0; i--) {
       const row = rows[i]
-      const time = new Date(String(row.check_time))
+      const time = row.check_time
       segments.push({
         id: dateToString(time),
         label: `${formatZonedDay(time, tz)} ${formatZonedTime(time, tz)}`,
@@ -289,20 +298,24 @@ export async function getUptimeStats(id: number, range: UptimeRange): Promise<Up
   let windowStart: Date
   if (range === '24h') {
     windowStart = new Date(now.getTime() - DAY_MS)
-    const rows = await db.$queryRaw<Array<{ total: number, failed: number, latency_sum: number, success: number }>>`
-      SELECT COUNT(*) AS total,
-             SUM(1 - ok) AS failed,
-             SUM(CASE WHEN ok = 1 THEN latency ELSE 0 END) AS latency_sum,
-             SUM(ok) AS success
-      FROM uptimeCheck
-      WHERE monitor_id = ${id} AND check_time >= ${windowStart}
-    `
-    const row = rows[0]
-    if (row) {
-      total = Number(row.total)
-      failed = Number(row.failed)
-      latencySum = Number(row.latency_sum ?? 0)
-      successCount = Number(row.success ?? 0)
+    const groups = await db.uptimeCheck.groupBy({
+      by: ['ok'],
+      where: {
+        monitor_id: id,
+        check_time: { gte: windowStart },
+      },
+      _count: { _all: true },
+      _sum: { latency: true },
+    })
+    for (const group of groups) {
+      total += group._count._all
+      if (group.ok === 1) {
+        successCount = group._count._all
+        latencySum = group._sum.latency ?? 0
+      }
+      else {
+        failed = group._count._all
+      }
     }
   }
   else {
@@ -400,13 +413,16 @@ export async function getChecksPage(id: number, page: string, size: string) {
 }
 
 /**
- * 渠道删除引用检查：alert_channels 逗号串匹配
+ * 渠道删除引用检查：逗号串按既有解析器匹配
  */
 export async function countMonitorsByAlertChannel(channelId: number): Promise<number> {
-  const rows = await db.$queryRaw<{ count: number }[]>`
-    SELECT COUNT(*) AS count
-    FROM uptimeMonitor
-    WHERE ',' || alert_channels || ',' LIKE ${`%,${channelId},%`}
-  `
-  return Number(rows[0]?.count ?? 0)
+  const rows = await db.uptimeMonitor.$list(
+    {},
+    {
+      select: {
+        alert_channels: true,
+      },
+    },
+  )
+  return rows.filter(m => parseTaskAlertChannelIds(m.alert_channels).includes(channelId)).length
 }
