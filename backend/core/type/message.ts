@@ -2,6 +2,7 @@ export enum MessageCategory {
   SYSTEM = 'system',
   CRON = 'cron',
   USER = 'user',
+  UPTIME = 'uptime',
 }
 
 // 枚举值列表，供多值校验与遍历使用

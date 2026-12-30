@@ -15,6 +15,7 @@ export enum SocketEvent {
   TERMINAL_OUTPUT = 'terminal:output',
   TERMINAL_EXIT = 'terminal:exit',
   TERMINAL_ERROR = 'terminal:error',
+  UPTIME_STATUS = 'uptime:status',
 }
 
 export interface RunLogPayload {
@@ -58,6 +59,10 @@ export interface MessageNewPayload {
   create_time: string
 }
 
+export interface UptimeStatusPayload {
+  monitorId: number
+}
+
 /** 服务端推送事件与载荷的唯一映射；无数据的事件载荷为空对象 */
 export interface SocketServerPayloads {
   [SocketEvent.RUN_LOG]: RunLogPayload
@@ -66,6 +71,7 @@ export interface SocketServerPayloads {
   [SocketEvent.DEP_OPERATE]: DepOperatePayload
   [SocketEvent.MESSAGE_NEW]: MessageNewPayload
   [SocketEvent.UPDATE_REFRESH]: Record<string, never>
+  [SocketEvent.UPTIME_STATUS]: UptimeStatusPayload
   [SocketEvent.DAEMON_LOG_DATA]: { id: number, content: string }
   [SocketEvent.TERMINAL_READY]: Record<string, never>
   [SocketEvent.TERMINAL_OUTPUT]: { data: string }

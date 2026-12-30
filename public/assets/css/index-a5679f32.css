@@ -1,0 +1,1 @@
+@supports ((-webkit-background-clip:text) or (background-clip:text)){.arcadia-app-logo__title{white-space:nowrap;background-color:currentColor;-webkit-background-clip:text;background-clip:text}}@supports not ((-webkit-background-clip:text)){.arcadia-app-logo__title{width:100%;transition-property:width}}

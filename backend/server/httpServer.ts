@@ -23,6 +23,7 @@ import { API as ApiDaemon } from '../api/routes/daemon'
 import { API as ApiDep, OpenAPI as OpenApiDep } from '../api/routes/dep'
 import { API as ApiUpdate, InnerAPI as InnerApiUpdate } from '../api/routes/update'
 import { API as ApiChannel } from '../api/routes/channel'
+import { API as ApiUptime } from '../api/routes/uptime'
 
 function getToken(req: Request) {
   if (req.headers.authorization && req.headers.authorization.split(' ')[0] === 'Bearer') {
@@ -198,6 +199,7 @@ export function registerApp(apiAuthentication: RequestHandler) {
   apiRouter.use('/dependency', ApiDep)
   apiRouter.use('/update', ApiUpdate)
   apiRouter.use('/channel', ApiChannel)
+  apiRouter.use('/uptime', ApiUptime)
   app.use('/api', apiAuthentication, handleAuthenticationError, apiRouter)
 
   /**

@@ -79,6 +79,7 @@ export const PROTECTED: Record<string, Set<string>> = {
     'ca-certificates',
     'gnupg',
     'unzip',
+    'iputils-ping',
     'nodejs',
     'npm',
   ]),

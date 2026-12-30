@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 import { initAppFileSystem } from './core/file'
 import { initCronJob } from './core/cron'
+import { initUptime } from './core/uptime'
 import { initDaemonTask } from './core/daemon'
 import { initSocketServer } from './server/socket'
 import { socketCommon } from './server/socketCommon'
@@ -9,6 +10,7 @@ import { initConfig } from './core/config'
 import { restoreUpgradeState } from './core/update'
 import { initTokenCache as initOpenApiAccessKeyCache } from './api/openapi/openApiCore'
 import { initLog } from './core/log'
+import { initMetricsSampler } from './core/metrics'
 import { initTerminalServer } from './server/terminal'
 import { initDaemonLogServer } from './server/daemonLog'
 import { initDepManagerSystem } from './core/dep'
@@ -16,6 +18,9 @@ import { initDepManagerSystem } from './core/dep'
 async function startServer() {
   // 初始化操作日志持久化
   initLog()
+
+  // 初始化系统资源指标采样器
+  initMetricsSampler()
 
   // 初始化文件系统
   initAppFileSystem()
@@ -28,6 +33,9 @@ async function startServer() {
 
   // 初始化定时任务系统
   await initCronJob()
+
+  // 初始化健康监测调度
+  await initUptime()
 
   // 初始化守护（进程）任务
   await initDaemonTask()

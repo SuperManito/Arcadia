@@ -1,0 +1,1 @@
+import{n}from"./index-4b5d0e2e.js";import{bl as i,pl as e,zl as r}from"./index-faa8b937.js";import{t}from"./index-4334ccc6.js";var a=i({name:`FrameBlank`}),o=n({default:()=>s}),s=t(a,[[`render`,function(n,i,t,a,o,s){return r(),e(`div`)}]]);export{o as t};

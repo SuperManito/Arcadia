@@ -223,7 +223,7 @@ api.delete('/', async (request, response) => {
     if (!exists) {
       throw new Error('渠道不存在')
     }
-    const { alertRuleCount, directRuleCount, taskCount } = await getChannelReferences(id)
+    const { alertRuleCount, directRuleCount, taskCount, uptimeCount } = await getChannelReferences(id)
     const refMessages: string[] = []
     if (alertRuleCount > 0) {
       refMessages.push(`${alertRuleCount} 条消息中心监控告警规则`)
@@ -233,6 +233,9 @@ api.delete('/', async (request, response) => {
     }
     if (taskCount > 0) {
       refMessages.push(`${taskCount} 个定时任务`)
+    }
+    if (uptimeCount > 0) {
+      refMessages.push(`${uptimeCount} 个健康监测项`)
     }
     if (refMessages.length > 0) {
       throw new Error(`该渠道已被 ${refMessages.join('、')}引用，请先解除关联`)
@@ -268,8 +271,8 @@ api.delete('/batch', async (request, response) => {
     )
     const deletableIds: number[] = []
     for (const channel of channels) {
-      const { alertRuleCount, directRuleCount, taskCount } = await getChannelReferences(channel.id)
-      if (alertRuleCount + directRuleCount + taskCount === 0)
+      const { alertRuleCount, directRuleCount, taskCount, uptimeCount } = await getChannelReferences(channel.id)
+      if (alertRuleCount + directRuleCount + taskCount + uptimeCount === 0)
         deletableIds.push(channel.id)
     }
     let count = 0
