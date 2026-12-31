@@ -3,8 +3,9 @@ module.exports = {
     {
       name: 'arcadia_server',
       cwd: 'backend',
-      script: 'node_modules/.bin/tsx',
-      args: 'index',
+      script: 'index.ts',
+      interpreter: 'node',
+      node_args: [ '--import', 'tsx' ],
       watch: true,
       watch_delay: 2000,
       ignore_watch: [
