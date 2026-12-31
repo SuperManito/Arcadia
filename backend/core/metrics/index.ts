@@ -83,7 +83,10 @@ async function sample() {
     return
   sampling = true
   try {
-    const now = Date.now()
+    // 对齐到整 5 秒边界：时间戳落在 ...:00/:05/:10；同桶重复触发直接跳过，避免亚秒抖动产生零宽度点
+    const now = Math.floor(Date.now() / INTERVAL_MS) * INTERVAL_MS
+    if (lastSampledAt && now === lastSampledAt)
+      return
     // 时钟回拨或大幅前跳（NTP 阶跃校正）都会破坏窗口内均匀节奏假设，整窗重建
     if (lastSampledAt && (now < lastSampledAt || now - lastSampledAt > INTERVAL_MS * 2)) {
       cpuSeries.length = 0
@@ -99,6 +102,15 @@ async function sample() {
   }
 }
 
+// 每跳重新对齐到下一个整 5 秒边界，用 setTimeout 自校正长期漂移，不再从服务启动时刻起算
+function scheduleNextTick() {
+  const wait = INTERVAL_MS - (Date.now() % INTERVAL_MS)
+  setTimeout(() => {
+    void sample()
+    scheduleNextTick()
+  }, wait)
+}
+
 /**
  * 初始化系统指标采样器，需在日志模块之后调用（失败日志走 serverLog）。
  * 守卫只防多实例重复缓冲，不代表支持 cluster——非主实例下接口恒返回 unsupported。
@@ -111,8 +123,7 @@ export function initMetricsSampler() {
   if (!isPrimaryNodeInstance())
     return
   samplerActive = true
-  void sample()
-  setInterval(() => void sample(), INTERVAL_MS)
+  scheduleNextTick()
 }
 
 /**
